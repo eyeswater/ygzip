@@ -1,0 +1,54 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!--
+      WFAC010：WinForms 分析器要求把 DPI 设置从 manifest 挪到 ApplicationHighDpiMode。
+      这里故意不挪。ApplicationHighDpiMode 是 WinForms 的运行时 API（SetProcessDpiAwarenessContext），
+      而 WPF 在进程启动、创建第一个 HwndSource 时就按 manifest 决定感知模式 —— 运行时再设已经晚了。
+      对 WPF 而言 manifest 是唯一正确位置，所以压掉这条分析器建议。
+    -->
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net7.0-windows</TargetFramework>
+    <!--
+      显式锁 x64：随包的 minbit.dll 是 x64 原生库（PE machine 0x8664）。
+      AnyCPU 在 64 位系统上默认也跑 x64，但只要有人在 32 位宿主、或用 -r win-x86 发布，
+      DllImport 就会抛 BadImageFormatException，而 MinBitEngine.Available 会把它吞掉，
+      表现为「mbit 格式莫名其妙不支持」，查不出原因。锁死就没有这个歧义。
+      单文件自包含发布时也必须带 RuntimeIdentifier，否则拿不到原生库解包行为。
+    -->
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <!-- FolderBrowserDialog (System.Windows.Forms) is the one WinForms piece used, as the spec requires. -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationIcon>..\..\assets\logo.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>YGZip.Std</AssemblyName>
+    <RootNamespace>YGZip.Std</RootNamespace>
+    <Version>1.1.0</Version>
+    <Company>YG</Company>
+    <Product>YGZip Std</Product>
+    <AssemblyTitle>YGZip 标准版</AssemblyTitle>
+    <Description>YGZip 标准版 — WinRAR 风格的 Windows 压缩工具</Description>
+    <Copyright>Copyright © YG 2026</Copyright>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\YGZip.Core\YGZip.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="..\..\assets\logo.ico">
+      <Link>Assets\logo.ico</Link>
+    </Resource>
+    <Resource Include="..\..\assets\logo-48.png">
+      <Link>Assets\logo-48.png</Link>
+    </Resource>
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,61 @@
+# YGZip CHANGELOG
+
+## v1.1.0 · 2026-12-10（实机反馈修复版）
+
+### 崩溃与卡死（P0，用户实机反馈）
+- **修掉"压缩时崩溃"的第一因：全内存 7z 写入**。`ManagedSevenZipEngine` 把所有文件 `ReadAllBytes` 进内存再压，GB 级文件必然 OOM、进程被系统杀掉。现在压缩前先统计总量，超过 **512 MB** 直接抛中文 `ArchiveException`（退出码 3），提示改用 zip 或安装 7-Zip。实测 2 GB 视频 0.2 秒拒绝、无产物、无崩溃。
+- **修掉"压缩时窗口冻结"：路由层统一挪到线程池**。`ManagedEngine` / `CodecEngine` / `MinBitEngine` / `ManagedSevenZipEngine` 的实现体都是同步的（`return Task.CompletedTask`），GUI 在 UI 线程 `await` 会把窗口整段冻住，Windows 标"未响应"，用户只能强杀。`EngineRouter` 的 `ListAsync / TestAsync / CompressAsync / ExtractAsync` 全部改为 `Task.Run` 执行；`ManagedEngine.CompressAsync` 另加一层自兜底。五个外壳（CLI/Lite/Std/Pro/Setup）自动受益。
+- 发布包恢复**随包附带 7z.exe**（`build-all.ps1` 本来就会带，但旧安装目录 `D:\YGZ` 里缺失），减少落到内置引擎的概率。
+
+### 文件夹压缩（P0，用户实机反馈）
+- 三个 GUI 原先都只有 `OpenFileDialog`，结构上根本选不到目录。现在：
+  - **Std**：压缩对话框拆成「添加文件…／添加文件夹…」两个入口，可多轮追加、去重。
+  - **Pro**：新增 `SourceWindow`（添加文件／添加文件夹／移除选中），"新建压缩包"改走它；不合格格式的回退从 `7z` 改为 `zip`（没有 7z.exe 时 7z 必炸）。
+  - **Lite**：新增 `SourceSheet`（同样三个按钮），替换原来的裸 `OpenFileDialog`。
+- 三个入口都支持**多轮追加 + 去重 + 移除**，不再"只能选一个文件"。
+
+### 资源 / 环境
+- `scripts/build_payload.py` 的 SDK 路径不再写死 `F:\dotnet\dotnet.exe`，缺失时自动回退到 PATH 里的 `dotnet`。
+- 版本号 1.0.0 → **1.1.0**。
+- `D:\YGZ` 安装目录已用新构建覆盖（含 7z.exe），无需重装即可验证。
+
+### 验证（2026-12-10 实机）
+- `dotnet build YGZip.sln -c Release`：**0 error / 6 warning**（全部是 `System.Text.Encoding.CodePages 10.0.0` 不支持 net7.0 的传递依赖警告）。
+- 2 GB 视频 → zip：2030 MB / 182 秒，进度正常，`t` 通过（36.6 秒）。
+- 412 MB 文件夹 → zip：412.3 MB / 37 秒。
+- 无 7-Zip 环境（清空 ProgramFiles 与 PATH）：`info` 显示"7z 后端：未找到"，压 2 GB 到 7z 被明确拒绝。
+- 内置 7z 小文件：生成 1.3 MB，官方 7-Zip 26.02 读作 `LZMA2:21` 且 `t` 通过。
+- GUI 实机（Pro）：点"新建压缩包" → 添加文件 → 下一步 → 保存 → 压缩完成，进程存活、产物 1.3 MB、`t` 通过。
+
+### 已知遗留（未变）
+- Win11 一级右键菜单（MSIX 稀疏包）仍未产出，需要签名/开发者模式。
+- Pro 的压缩仍使用默认选项，没有完整选项面板（格式/级别走设置页）。
+- `.NET 7` 已 EOL；`System.Text.Encoding.CodePages` 的 6 条警告只能靠锁版本或升 net8 消除。
+
+## v1.0.0 · 2026-12-08（接续完成版）
+
+### 内核 / CLI
+- Core 冻结 API 通过全部 QA（7z/zip/tar/tgz/gz/bz2/xz 往返、中文名、AES、分卷、长路径、损坏检测）。
+- CLI 补齐 `Program.cs` 主入口（原先只有 `Hello, World!` 占位）：命令分发、Ctrl+C、退出码、异常分层、7z 风格与人类友好风格全部接通。
+- 新增 6 个 shell 动词：`shell-compress` / `shell-extract-here` / `shell-extract-to-folder` / `shell-extract-multi` / `shell-add-to` / `gui-add`；失败写 `%LOCALAPPDATA%\YGZip\logs\shell.log`。
+
+### GUI
+- Std（WPF）：从空壳补齐完整界面——菜单栏、工具栏、目录树、7 列文件列表、状态栏、进度对话框；打开/新建/添加/解压/测试/删除/查看/拖拽/命令行参数/设置持久化全部接 Core。
+- Pro（WPF）：从空壳补齐自绘无边框窗口（WindowChrome + DWM Mica/圆角尝试）、五页侧边栏导航（压缩包/最近打开/工具/设置/关于）、浅色/深色/跟随系统主题、批量解压、SHA-256/MD5 计算、引擎诊断。
+- Lite（WinForms）：界面由前序会话完成；本轮修掉其遗留的三个编译警告（`Clear()` 隐藏成员、空引用解引用、manifest DPI 与分析器冲突），并补 `ApplicationHighDpiMode=PerMonitorV2`。
+
+### 右键 / 脚本
+- 补齐 `scripts/install.ps1` / `scripts/uninstall.ps1`（HKCU only，支持 `-WhatIf`、备份回滚、可选重启 explorer）。
+- 新增 `docs/右键集成.md`：完整注册表键树、双轨方案、故障排查。
+- 修复 `scripts/build-all.ps1`：显式 `Set-Location $root`，避免 `global.json` 未生效误用 SDK 10（缺运行时 10.0.8）导致发布失败。
+
+### 验证
+- 六个项目 `dotnet build -c Release`：0 error / 0 warning。
+- `build-all.ps1` 发布成功，dist 五档齐全。
+- CLI `a/l/t/x` 全流程中文名往返通过；shell 五个动词实测通过；`ygzsh status` / `install --dry-run` 正常。
+- 未执行真实右键注册表安装（避免改动用户系统），`self-test` 因此按设计报告「注册表 0/19」。
+
+### 已知遗留
+- Win11 一级菜单（MSIX 稀疏包 + IExplorerCommand）未产出，需签名/开发者模式。
+- ~~Std 的新建压缩包对话框只能选文件，选文件夹需手工粘贴路径~~ → **v1.1.0 已修**，三个 GUI 都能选文件夹；Pro 的压缩仍使用默认选项，无完整选项面板。
+- GUI 未做屏幕截图级视觉验证（避免弹窗打扰用户）。

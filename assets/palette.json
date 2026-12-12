@@ -1,0 +1,19 @@
+{
+  "primary": "#2A5FE8",
+  "primaryPressed": "#1F4BC4",
+  "accent": "#5AC8FA",
+  "bg": "#F7F8FA",
+  "bgDark": "#0B0F14",
+  "surface": "#FFFFFF",
+  "surfaceDark": "#141A21",
+  "text": "#1B1F24",
+  "textDark": "#E9EDF2",
+  "muted": "#6B7280",
+  "disabled": "#B4BAC4",
+  "border": "#E5E7EB",
+  "danger": "#CE3238",
+  "success": "#1F7F55",
+  "mutedDark": "#9AA4B2",
+  "borderDark": "#232B35",
+  "primaryOnDark": "#6E93FF"
+}

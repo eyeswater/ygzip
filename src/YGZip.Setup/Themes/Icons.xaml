@@ -1,0 +1,142 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+      Icons.xaml — 矢量图标
+
+      为什么不用字体图标（Segoe Fluent Icons / MDL2）：
+        1. Segoe Fluent Icons 是 Win11 字体，Win10 上整片缺字，实测渲染成豆腐块；
+        2. 字体图标的基线、内边距由字体厂商决定，无法精确对齐文字；
+        3. 同一码位在不同版本字体里语义会变。
+      Apple 的 SF Symbols 是矢量符号而非字体 hack，这里照同样的思路走 Path。
+
+      所有几何都画在 16×16 的坐标空间里，笔画 1.4，端点与拐角全圆角，
+      因此从 14px 到 24px 缩放都不糊，且与文字基线对齐关系稳定。
+    -->
+
+    <!-- 压缩包：箱体 + 箱盖 + 提手 -->
+    <Geometry x:Key="IconArchive">
+        M 2.5 5.6 L 13.5 5.6 L 13.5 12.4 Q 13.5 13.4 12.5 13.4 L 3.5 13.4 Q 2.5 13.4 2.5 12.4 Z
+        M 3.6 5.6 L 3.6 3.6 Q 3.6 2.6 4.6 2.6 L 11.4 2.6 Q 12.4 2.6 12.4 3.6 L 12.4 5.6
+        M 6.3 8.6 L 9.7 8.6
+    </Geometry>
+
+    <!-- 最近打开：钟面 + 指针 -->
+    <Geometry x:Key="IconClock">
+        M 13.5 8 A 5.5 5.5 0 1 1 2.5 8 A 5.5 5.5 0 1 1 13.5 8
+        M 8 4.9 L 8 8.4 L 10.6 9.9
+    </Geometry>
+
+    <!-- 工具：2×2 圆角方格（比扳手更易在小尺寸辨认） -->
+    <Geometry x:Key="IconTools">
+        M 2.6 4.4 Q 2.6 2.6 4.4 2.6 L 6.2 2.6 L 6.2 6.2 L 2.6 6.2 Z
+        M 9.8 2.6 L 11.6 2.6 Q 13.4 2.6 13.4 4.4 L 13.4 6.2 L 9.8 6.2 Z
+        M 2.6 9.8 L 6.2 9.8 L 6.2 13.4 L 4.4 13.4 Q 2.6 13.4 2.6 11.6 Z
+        M 9.8 9.8 L 13.4 9.8 L 13.4 11.6 Q 13.4 13.4 11.6 13.4 L 9.8 13.4 Z
+    </Geometry>
+
+    <!-- 设置：三条滑杆 + 滑块 -->
+    <Geometry x:Key="IconSettings">
+        M 2.4 5.2 L 13.6 5.2
+        M 2.4 10.8 L 13.6 10.8
+        M 5.6 3.3 L 5.6 7.1
+        M 10.4 8.9 L 10.4 12.7
+    </Geometry>
+
+    <!-- 关于：信息圆 -->
+    <Geometry x:Key="IconInfo">
+        M 13.4 8 A 5.4 5.4 0 1 1 2.6 8 A 5.4 5.4 0 1 1 13.4 8
+        M 8 7.2 L 8 11.3
+        M 8.0 4.9 L 8.01 4.9
+    </Geometry>
+
+    <!-- 解压/放下：箭头入托盘 -->
+    <Geometry x:Key="IconArrowDown">
+        M 8 2.8 L 8 9.6
+        M 5.1 6.9 L 8 9.8 L 10.9 6.9
+        M 3.4 12.6 L 12.6 12.6
+    </Geometry>
+
+    <!-- 校验：井号 -->
+    <Geometry x:Key="IconHash">
+        M 6.4 2.6 L 5.2 13.4
+        M 10.8 2.6 L 9.6 13.4
+        M 2.6 6.2 L 13.4 6.2
+        M 2.6 9.8 L 13.4 9.8
+    </Geometry>
+
+    <!-- 诊断：脉冲 -->
+    <Geometry x:Key="IconPulse">
+        M 2.2 8.2 L 4.6 8.2 L 6.4 4.2 L 9.2 12.2 L 11 8.2 L 13.8 8.2
+    </Geometry>
+
+    <!-- 文件夹（打开） -->
+    <Geometry x:Key="IconFolder">
+        M 2.4 4.8 Q 2.4 3.6 3.6 3.6 L 6.1 3.6 L 7.5 5.2 L 12.4 5.2 Q 13.6 5.2 13.6 6.4 L 13.6 11.4 Q 13.6 12.6 12.4 12.6 L 3.6 12.6 Q 2.4 12.6 2.4 11.4 Z
+    </Geometry>
+
+    <!-- 文件：纸页 + 右上折角 -->
+    <Geometry x:Key="IconFile">
+        M 4.3 2.2 L 9.5 2.2 L 12.2 4.9 L 12.2 13.8 L 4.3 13.8 Z
+        M 9.5 2.2 L 9.5 4.9 L 12.2 4.9
+    </Geometry>
+
+    <!-- 加号（添加） -->
+    <Geometry x:Key="IconPlus">
+        M 8 3.4 L 8 12.6
+        M 3.4 8 L 12.6 8
+    </Geometry>
+
+    <!-- 眼睛（查看） -->
+    <Geometry x:Key="IconEye">
+        M 1.9 8 Q 4.6 4.1 8 4.1 Q 11.4 4.1 14.1 8 Q 11.4 11.9 8 11.9 Q 4.6 11.9 1.9 8 Z
+        M 9.9 8 A 1.9 1.9 0 1 1 6.1 8 A 1.9 1.9 0 1 1 9.9 8
+    </Geometry>
+
+    <!-- 刷新：开口圆弧 + 箭头 -->
+    <Geometry x:Key="IconRefresh">
+        M 13.2 6.4 A 5.4 5.4 0 1 0 13.3 9.7
+        M 13.4 3.1 L 13.4 6.6 L 9.9 6.6
+    </Geometry>
+
+    <!-- 标题栏三个按钮：纯几何，与系统 caption 尺寸比例一致 -->
+    <Geometry x:Key="IconMinimize">
+        M 3.6 8.2 L 12.4 8.2
+    </Geometry>
+    <Geometry x:Key="IconMaximize">
+        M 3.8 3.8 L 12.2 3.8 L 12.2 12.2 L 3.8 12.2 Z
+    </Geometry>
+    <Geometry x:Key="IconRestore">
+        M 5.2 5.2 L 12.2 5.2 L 12.2 12.2 L 5.2 12.2 Z
+        M 5.2 5.2 L 5.2 3.8 L 10.8 3.8 L 12.2 5.2
+    </Geometry>
+    <Geometry x:Key="IconClose">
+        M 4.2 4.2 L 11.8 11.8
+        M 11.8 4.2 L 4.2 11.8
+    </Geometry>
+
+    <!-- 通用描边图标样式：颜色由使用处覆盖，尺寸可放大 -->
+    <Style x:Key="IconPath" TargetType="Path">
+        <Setter Property="Stroke" Value="{DynamicResource Muted}"/>
+        <Setter Property="StrokeThickness" Value="1.4"/>
+        <Setter Property="StrokeStartLineCap" Value="Round"/>
+        <Setter Property="StrokeEndLineCap" Value="Round"/>
+        <Setter Property="StrokeLineJoin" Value="Round"/>
+        <Setter Property="Fill" Value="Transparent"/>
+        <Setter Property="Width" Value="16"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="Stretch" Value="Uniform"/>
+        <Setter Property="HorizontalAlignment" Value="Center"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+    </Style>
+
+    <!-- 标题栏按钮图标：笔画更细，跟内容图标区分开 -->
+    <Style x:Key="CaptionIcon" TargetType="Path" BasedOn="{StaticResource IconPath}">
+        <Setter Property="StrokeThickness" Value="1.1"/>
+        <Setter Property="Width" Value="12"/>
+        <Setter Property="Height" Value="12"/>
+        <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+    </Style>
+
+</ResourceDictionary>

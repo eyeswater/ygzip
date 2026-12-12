@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 256" width="480" height="256" role="img" aria-label="YGZip wordmark">
+  <title>YGZip wordmark</title>
+  <!-- Lockup: 160x160 container (0.625 scale of the 256 grid) + live text.
+       The <text> node needs the system font "Segoe UI Semibold" (Windows 10/11
+       ship it). If you must be font-independent, convert this node to outlines
+       in Illustrator/Figma and replace it with a <path>. -->
+  <rect x="24" y="48" width="160" height="160" rx="27.5" ry="27.5" fill="#2A5FE8"/>
+  <g transform="translate(24 48) scale(0.625)">
+  <path d="M 62.00 52.00 L 194.00 52.00 L 194.00 79.00 L 62.00 79.00 Z M 62.00 177.00 L 194.00 177.00 L 194.00 204.00 L 62.00 204.00 Z M 194.00 85.00 L 153.65 85.00 L 58.14 171.00 L 98.49 171.00 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="0" stroke-linejoin="round"/>
+  </g>
+  <text x="208" y="156" font-family="Segoe UI Semibold, Segoe UI, Segoe, Arial, sans-serif" font-size="74" font-weight="600"
+        letter-spacing="-1.5" fill="#1B1F24">YGZip</text>
+</svg>

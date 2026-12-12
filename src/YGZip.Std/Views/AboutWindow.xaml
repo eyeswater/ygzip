@@ -1,0 +1,12 @@
+<Window x:Class="YGZip.Std.Views.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="关于 YGZip" Width="420" Height="260" WindowStartupLocation="CenterOwner" Background="{StaticResource Canvas}" ResizeMode="NoResize">
+    <StackPanel Margin="24" HorizontalAlignment="Center" VerticalAlignment="Center">
+        <Image Source="../../../assets/logo-64.png" Width="64" Height="64"/>
+        <TextBlock Text="YGZip 标准版" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,12,0,4"/>
+        <TextBlock Text="版本 1.0.0 · 内核：7-Zip" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
+        <TextBlock Text="简洁、快速、可靠的 Windows 压缩工具" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+        <Button Content="关闭" Width="90" Height="32" Margin="0,20,0,0" IsCancel="True"/>
+    </StackPanel>
+</Window>

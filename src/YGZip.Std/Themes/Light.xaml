@@ -1,0 +1,55 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+      Light.xaml — 浅色主题色板
+      取值严格来自 docs/品牌规范.md 第 4 节，未达标配色不擅自添加。
+      之前代码里写的是 #2F6BFF，那是规范明确否掉的初稿值（白字仅 4.50:1），
+      现已改为规范最终值 #2A5FE8（白字 5.38:1）。
+    -->
+
+    <!-- 背景层：三层表面，靠色差分层，不靠描边 -->
+    <SolidColorBrush x:Key="Canvas"      Color="#F7F8FA"/>  <!-- 窗口底 -->
+    <SolidColorBrush x:Key="Surface"     Color="#FFFFFF"/>  <!-- 卡片、列表行 -->
+    <SolidColorBrush x:Key="SurfaceAlt"  Color="#F2F4F7"/>  <!-- 侧栏、凹陷区 -->
+    <SolidColorBrush x:Key="SurfaceInset" Color="#EEF1F5"/> <!-- 输入框内凹 -->
+
+    <!-- 交互态 -->
+    <SolidColorBrush x:Key="Hover"       Color="#EFF2F7"/>
+    <SolidColorBrush x:Key="Pressed"     Color="#E4E9F0"/>
+    <SolidColorBrush x:Key="Selected"    Color="#E7EEFD"/>  <!-- 选中行/导航项 -->
+    <SolidColorBrush x:Key="SelectedHover" Color="#DCE7FC"/>
+
+    <!-- 主色系 -->
+    <SolidColorBrush x:Key="Primary"        Color="#2A5FE8"/>
+    <SolidColorBrush x:Key="PrimaryHover"   Color="#2557D4"/>
+    <SolidColorBrush x:Key="PrimaryPressed" Color="#1F4BC4"/>
+    <SolidColorBrush x:Key="PrimarySubtle"  Color="#EDF2FE"/>
+    <SolidColorBrush x:Key="Accent"         Color="#5AC8FA"/>
+
+    <!-- 文字 -->
+    <SolidColorBrush x:Key="Text"        Color="#1B1F24"/>
+    <SolidColorBrush x:Key="TextSubtle"  Color="#4A5361"/>
+    <SolidColorBrush x:Key="Muted"       Color="#6B7280"/>
+    <SolidColorBrush x:Key="OnPrimary"   Color="#FFFFFF"/>
+
+    <!-- 线：hairline 只做分隔，不承载信息 -->
+    <SolidColorBrush x:Key="Border"      Color="#E5E7EB"/>
+    <SolidColorBrush x:Key="Hairline"    Color="#EDEFF3"/>
+    <SolidColorBrush x:Key="FocusRing"   Color="#2A5FE8"/>
+
+    <!-- 语义色 -->
+    <SolidColorBrush x:Key="Danger"       Color="#CE3238"/>
+    <SolidColorBrush x:Key="DangerHover"  Color="#B92228"/>
+    <SolidColorBrush x:Key="Success"      Color="#1F7F55"/>
+    <SolidColorBrush x:Key="Warning"      Color="#B25E00"/>
+
+    <!-- 阴影：Apple 的深度靠极淡的多层阴影，不靠重投影 -->
+    <DropShadowEffect x:Key="ShadowCard" Color="#0B0F14" BlurRadius="18" ShadowDepth="2" Opacity="0.06" Direction="270"/>
+    <DropShadowEffect x:Key="ShadowFloat" Color="#0B0F14" BlurRadius="32" ShadowDepth="6" Opacity="0.12" Direction="270"/>
+
+    <!-- 关闭按钮 hover 用系统标准红，避免自造语义 -->
+    <SolidColorBrush x:Key="CaptionCloseHover" Color="#C42B1C"/>
+    <SolidColorBrush x:Key="CaptionHover" Color="#E8EAED"/>
+
+</ResourceDictionary>

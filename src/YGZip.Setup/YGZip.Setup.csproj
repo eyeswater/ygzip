@@ -1,0 +1,82 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net7.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <!--
+      关掉 ImplicitUsings：SDK 会因为 UseWindowsForms=true 自动把
+      System.Windows.Forms / System.Drawing 塞进全局 using，
+      于是 Application、MessageBox、Brush、Brushes、RichTextBox、Path 全都二义，
+      每个文件都得写别名。关掉后按需 using，代码干净得多。
+    -->
+    <ImplicitUsings>disable</ImplicitUsings>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>logo.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>YGZipSetup</AssemblyName>
+    <RootNamespace>YGZip.Setup</RootNamespace>
+    <AssemblyTitle>YGZip 安装程序</AssemblyTitle>
+    <Product>YGZip</Product>
+    <Company>YG</Company>
+    <Version>1.1.0</Version>
+    <Copyright>Copyright © YG 2026</Copyright>
+    <NeutralLanguage>zh-Hans</NeutralLanguage>
+
+    <!--
+      安装器必须自包含：它要跑在「还没装 .NET 的干净机器」上。
+      而 .NET 7 已在 2024-05 EOL，微软不再提供运行时下载，
+      所以不存在「让用户先去装运行时」这个选项 —— 自包含是唯一出路。
+      这就是它体积大的原因，也是它能独立跑的原因。
+    -->
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <!-- 单文件压缩：151MB → 约 55MB，代价是启动多几百毫秒。
+         安装器一辈子只开一次，这个交换很划算。 -->
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!--
+      载荷：5 个应用的自包含产物打成 payload.zip 嵌进 exe。
+      资源名固定为 YGZip.Setup.payload.zip，Payload.cs 按这个名字取。
+      体积在 100MB 量级，所以不用 WPF 的 Resource（会被编译进 baml 索引），
+      而是用 EmbeddedResource —— 它只在运行时按需读流，不占启动内存。
+    -->
+    <EmbeddedResource Include="payload\payload.zip" LogicalName="YGZip.Setup.payload.zip" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Resource Include="logo.ico" />
+    <Resource Include="logo-32.png" />
+    <Resource Include="logo-128.png" />
+    <Resource Include="logo-256.png" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 许可文本随包走，安装器要在协议页显示全文，不能只在 docs 里。 -->
+    <EmbeddedResource Include="..\..\assets\7-Zip-License.txt" LogicalName="YGZip.Setup.license.7zip.txt" />
+    <EmbeddedResource Include="..\YGZip.Core\native\MINBIT_LICENSE.txt" LogicalName="YGZip.Setup.license.minbit.txt" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="app.manifest" />
+  </ItemGroup>
+
+  <!--
+    WFAC010：WinForms 分析器要求把 DPI 设置从 manifest 挪到 ApplicationHighDpiMode。
+    这里故意不挪 —— ApplicationHighDpiMode 是 WinForms 的运行时 API，
+    而 WPF 在创建第一个 HwndSource 时就按 manifest 决定感知模式，运行时再设已经晚了。
+  -->
+  <PropertyGroup>
+    <NoWarn>$(NoWarn);WFAC010</NoWarn>
+  </PropertyGroup>
+
+</Project>
