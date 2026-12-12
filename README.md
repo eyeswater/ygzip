@@ -54,4 +54,4 @@ dotnet publish src\YGZip.Setup\YGZip.Setup.csproj -c Release -r win-x64 --self-c
 
 第三方组件与分发要求见 [`docs/许可与致谢.md`](docs/许可与致谢.md)：SharpCompress（MIT）、7-Zip（LGPL，随包附许可全文）、自有 `minbit.dll`。
 
-本项目自身代码的许可协议**尚未指定**，默认保留所有权利。
+本项目自身代码采用 **MIT License**，全文见根目录 [`LICENSE`](LICENSE)。
