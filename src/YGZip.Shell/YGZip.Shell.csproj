@@ -19,7 +19,7 @@
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <!-- 本项目是 Windows 专用的注册表工具；CA1416（仅 Windows 可用）无需提示 -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>

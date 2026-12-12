@@ -441,21 +441,37 @@ namespace YGZip.Pro
             if (RecentList.SelectedItem is string p) _ = OpenArchive(p, false);
         }
 
-        private void Compress_Click(object sender, RoutedEventArgs e)
+        /// <summary>
+        /// 面板选的是 7z、存成 .zip 时用：级别/固实/密码/分卷沿用，算法与固实默认值换成目标格式的。
+        /// 固实只在 7z 有意义，换格式后强制关掉，免得传给 zip 引擎一个它不认识的开关。
+        /// </summary>
+        private static CompressOptions WithFormat(CompressOptions preset, string format)
         {
-            // 文件和文件夹都能选（老版本只弹 OpenFileDialog，选不到目录）。
-            var picker = new SourceWindow { Owner = this };
-            if (picker.ShowDialog() != true) return;
-            StartCompress(picker.Sources);
+            var opt = ArchiveService.DefaultsFor(format);
+            opt.Format = format;
+            opt.Level = preset.Level;
+            opt.Password = preset.Password;
+            opt.EncryptHeaders = preset.EncryptHeaders;
+            opt.VolumeSizeBytes = preset.VolumeSizeBytes;
+            opt.Solid = preset.Solid && string.Equals(format, "7z", StringComparison.OrdinalIgnoreCase);
+            return opt;
         }
 
-        /// <summary>拖放与「新建压缩包」共用这一段：源定了之后只剩命名、选格式、起任务。</summary>
-        private void StartCompress(IReadOnlyList<string> sources)
+        private void Compress_Click(object sender, RoutedEventArgs e)
+        {
+            // 文件和文件夹都能选，格式与级别就在这个窗口里定（1.2 起不再跑设置页）。
+            var picker = new SourceWindow(App.Settings.DefaultFormat) { Owner = this };
+            if (picker.ShowDialog() != true) return;
+            StartCompress(picker.Sources, picker.Options);
+        }
+
+        /// <summary>拖放与「新建压缩包」共用这一段：源定了之后只剩命名、定格式、起任务。</summary>
+        private void StartCompress(IReadOnlyList<string> sources, CompressOptions? preset = null)
         {
             if (sources.Count == 0) return;
 
-            // 保存对话框的格式项直接由引擎能力生成，避免界面比内核落后。
-            string fmt = Format.SelectedItem?.ToString() ?? App.Settings.DefaultFormat;
+            // 有 preset 就按窗口里选的来；拖放没有 preset，退回设置页的默认格式。
+            string fmt = preset?.Format ?? (Format.SelectedItem?.ToString() ?? App.Settings.DefaultFormat);
             // 能力表里没有就回退到 zip（内置引擎一定有），不要回退 7z：没有 7z.exe 时那一步必炸。
             if (!_engine.CompressFormats.Contains(fmt, StringComparer.OrdinalIgnoreCase)) fmt = "zip";
             var save = new SaveFileDialog
@@ -481,7 +497,9 @@ namespace YGZip.Pro
             // 用户填的后缀未必能压（比如 .rar）。回退到 zip 而不是 7z：
             // 7z 需要外部 7z.exe，没有的话这一步会直接炸；zip 是内置引擎一定在。
             if (!ArchiveService.CanCompressTo(format)) format = "zip";
-            var opt = ArchiveService.DefaultsFor(format);
+            // 用户在面板里选的格式可能被后缀改掉（比如把 .7z 存成 .zip），
+            // 那就以真实后缀为准，但级别/固实这些还是按他刚才选的走。
+            var opt = preset == null ? ArchiveService.DefaultsFor(format) : WithFormat(preset, format);
             opt.Format = format;
 
             var item = NewTask("压缩", Path.GetFileName(target));

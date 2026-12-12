@@ -33,7 +33,7 @@
     <AssemblyName>YGZip.Pro</AssemblyName>
     <RootNamespace>YGZip.Pro</RootNamespace>
     <AssemblyTitle>YGZip 专业版</AssemblyTitle>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
