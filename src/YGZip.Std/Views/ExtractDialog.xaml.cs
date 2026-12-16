@@ -37,8 +37,8 @@ namespace YGZip.Std.Views
 
         private void Browse_Click(object sender, RoutedEventArgs e)
         {
-            var dlg = new System.Windows.Forms.FolderBrowserDialog { SelectedPath = Destination.Text, Description = "选择解压目标文件夹" };
-            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK) Destination.Text = dlg.SelectedPath;
+            string? dir = YGZip.Std.FolderPicker.Pick(Window.GetWindow(this), "选择解压目标文件夹", Destination.Text);
+            if (!string.IsNullOrWhiteSpace(dir)) Destination.Text = dir;
         }
 
         private void Ok_Click(object sender, RoutedEventArgs e)
@@ -51,3 +51,4 @@ namespace YGZip.Std.Views
         }
     }
 }
+

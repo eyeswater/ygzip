@@ -5,13 +5,12 @@
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.MergedDictionaries>
-                <!-- 顺序有意义：令牌 → 控件模板 → 主题色板。
-                     主题色板由 App.ApplyTheme 在运行时移除并重新追加，
-                     所以它必须留在最后，且不能出现在 Tokens/Controls 里。 -->
+                <!-- 顺序有意义：令牌 → 控件模板。主题色板（Light/Dark）不在这里，
+                     统一由 App.OnStartup → ApplyTheme 添加一次：以前这里先并了一份 Light，
+                     ApplyTheme 又移除再加，Light.xaml 要解析两遍，白白拖慢启动。 -->
                 <ResourceDictionary Source="Themes/Tokens.xaml"/>
                 <ResourceDictionary Source="Themes/Icons.xaml"/>
                 <ResourceDictionary Source="Themes/Controls.xaml"/>
-                <ResourceDictionary Source="Themes/Light.xaml"/>
             </ResourceDictionary.MergedDictionaries>
         </ResourceDictionary>
     </Application.Resources>

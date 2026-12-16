@@ -43,6 +43,102 @@ namespace YGZip.Core
 
         // ──────────────────────────── 列表 ────────────────────────────
 
+        private static bool _codePagesRegistered;
+        private static void EnsureCodePages()
+        {
+            if (_codePagesRegistered) return;
+            try { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); } catch { }
+            _codePagesRegistered = true;
+        }
+
+        /// <summary>
+        /// 打开 zip；旧式中文包（Windows 资源管理器 / 老 WinRAR 压的 GBK 文件名）自动识别。
+        /// .NET 默认把所有没打 UTF-8 标志位的名字按 UTF-8 解，GBK 字节就成了「ĵ」。
+        /// 这里扫一遍中央目录：只要有一个非 UTF-8 标志位的名字不是合法 UTF-8，就按 GB18030 解。
+        /// 用户显式指定 LegacyCodePage 时优先用它。
+        /// </summary>
+        internal static ZipArchive OpenZip(string archivePath, int? legacyCodePage = null)
+        {
+            Encoding? enc = null;
+            try
+            {
+                int? cp = legacyCodePage ?? DetectLegacyCodePage(archivePath);
+                if (cp.HasValue && cp.Value > 0)
+                {
+                    EnsureCodePages();
+                    enc = Encoding.GetEncoding(cp.Value);
+                }
+            }
+            catch { enc = null; }
+            return enc == null
+                ? ZipFile.OpenRead(archivePath)
+                : ZipFile.Open(archivePath, ZipArchiveMode.Read, enc);
+        }
+
+        private static int? DetectLegacyCodePage(string archivePath)
+        {
+            try
+            {
+                using var fs = File.OpenRead(archivePath);
+                if (fs.Length < 22) return null;
+                var tailLen = (int)Math.Min(65557, fs.Length);
+                var tail = new byte[tailLen];
+                fs.Seek(-tailLen, SeekOrigin.End);
+                var got = 0;
+                while (got < tailLen)
+                {
+                    var n = fs.Read(tail, got, tailLen - got);
+                    if (n <= 0) break;
+                    got += n;
+                }
+                var eocd = -1;
+                for (var i = got - 22; i >= 0; i--)
+                {
+                    if (tail[i] == 0x50 && tail[i + 1] == 0x4B && tail[i + 2] == 0x05 && tail[i + 3] == 0x06)
+                    { eocd = i; break; }
+                }
+                if (eocd < 0) return null;
+
+                long count = BitConverter.ToUInt16(tail, eocd + 10);
+                long cdSize = BitConverter.ToUInt32(tail, eocd + 12);
+                long cdOffset = BitConverter.ToUInt32(tail, eocd + 16);
+                if (count == 0xFFFF || cdOffset == 0xFFFFFFFF || cdSize == 0xFFFFFFFF) return null; // ZIP64：不猜
+                // 自解压包会在前面附加数据，真实偏移 = eocd 位置 - cdSize
+                var actualOffset = (long)got - 22 - cdSize >= 0 && eocd + 22 == got ? got - 22 - cdSize : cdOffset;
+                if (actualOffset < 0 || actualOffset + cdSize > fs.Length) return null;
+
+                fs.Seek(actualOffset, SeekOrigin.Begin);
+                var central = new byte[cdSize];
+                var read = 0;
+                while (read < central.Length)
+                {
+                    var n = fs.Read(central, read, central.Length - read);
+                    if (n <= 0) break;
+                    read += n;
+                }
+                var strict = new UTF8Encoding(false, true);
+                var p = 0;
+                for (var i = 0; i < count && p + 46 <= read; i++)
+                {
+                    if (central[p] != 0x50 || central[p + 1] != 0x4B || central[p + 2] != 0x01 || central[p + 3] != 0x02)
+                        return null;
+                    var flags = central[p + 8] | (central[p + 9] << 8);
+                    var nameLen = central[p + 28] | (central[p + 29] << 8);
+                    var extraLen = central[p + 30] | (central[p + 31] << 8);
+                    var commentLen = central[p + 32] | (central[p + 33] << 8);
+                    if (p + 46 + nameLen > read) return null;
+                    if ((flags & 0x800) == 0 && nameLen > 0)
+                    {
+                        try { strict.GetString(central, p + 46, nameLen); }
+                        catch (DecoderFallbackException) { return 54936; } // GB18030（GBK 超集）
+                    }
+                    p += 46 + nameLen + extraLen + commentLen;
+                }
+                return null;
+            }
+            catch { return null; }
+        }
+
         public Task<ArchiveInfo> ListAsync(string archivePath, string? password = null,
             CancellationToken cancellationToken = default)
         {
@@ -59,7 +155,7 @@ namespace YGZip.Core
 
             if (format == "zip")
             {
-                using var zip = ZipFile.OpenRead(archivePath);
+                using var zip = OpenZip(archivePath);
                 var entries = new List<ArchiveEntry>();
                 foreach (var e in zip.Entries)
                 {
@@ -105,6 +201,8 @@ namespace YGZip.Core
                         Method = format == "tar" ? "Copy" : "GZip"
                     });
                 }
+                if (!reader.SawEndMarker)
+                    throw new InvalidDataException("tar 压缩包不完整（缺少结束块，可能被截断）。");
                 info.Entries = entries;
                 return Task.FromResult(info);
             }
@@ -147,7 +245,7 @@ namespace YGZip.Core
 
                 if (format == "zip")
                 {
-                    using var zip = ZipFile.OpenRead(archivePath);
+                    using var zip = OpenZip(archivePath);
                     var total = zip.Entries.Sum(x => Math.Max(0, x.Length));
                     long processed = 0;
                     foreach (var e in zip.Entries)
@@ -180,6 +278,8 @@ namespace YGZip.Core
                             CurrentFile = reader.Current.Name
                         });
                     }
+                    if (!reader.SawEndMarker)
+                        throw new InvalidDataException("tar 压缩包不完整（缺少结束块，可能被截断）。");
                     // GZipStream 只在读到流尾才校验 CRC32 + ISIZE，这里补一次读到底。
                     if (format == "tgz") Drain(decoded, buffer, null, 0, 0, progress, null, cancellationToken);
                 }
@@ -253,7 +353,9 @@ namespace YGZip.Core
                     case "gzip":
                     case "br":
                     case "deflate":
-                        CompressSingle(sources, archivePath, format, progress, cancellationToken);
+                        if (sources.Count != 1) throw new ArgumentException($"{format} 只能压缩单个文件。");
+                        if (Directory.Exists(sources[0].TrimEnd('*'))) throw new ArgumentException($"{format} 不能直接压缩文件夹。");
+                        CompressSingle(sources, archivePath, format, options, progress, cancellationToken);
                         break;
                     default:
                         throw new ArgumentException($"内置引擎不支持压缩格式：{format}（请用 7z 后端）");
@@ -267,34 +369,77 @@ namespace YGZip.Core
             IProgress<ProgressInfo>? progress, CancellationToken ct)
         {
             var level = options.Level <= 0 ? CompressionLevel.NoCompression
-                : options.Level >= 9 ? CompressionLevel.SmallestSize
+                : options.Level <= 2 ? CompressionLevel.Fastest
+                : options.Level >= 7 ? CompressionLevel.SmallestSize
                 : CompressionLevel.Optimal;
+
+            // 先扫一遍清单，再建输出文件：目标就在源文件夹里面时，输出文件/临时文件不能被扫进去
+            // （以前 ZipArchive 自己读自己，直接抛"being used by another process"，还留下一个坏包）。
+            string fullArchive;
+            try { fullArchive = Path.GetFullPath(archivePath); } catch { fullArchive = archivePath; }
+            var all = EnumerateTree(sources, fullArchive).ToList();
+            var files = all.Where(x => !x.IsDirectory).ToList();
+            int fileIndex = 0, fileTotal = files.Count;
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             using var file = File.Create(archivePath);
             using var zip = new ZipArchive(file, ZipArchiveMode.Create, leaveOpen: false);
 
-            var all = EnumerateTree(sources).ToList();
-            int index = 0;
             foreach (var item in all)
             {
                 ct.ThrowIfCancellationRequested();
-                // zip 规范（APPNOTE 4.4.17.1）要求条目名用正斜杠。Windows 的 Path.GetRelativePath
-                // 返回反斜杠，直接写进去会被 7-Zip 当成"名字里带反斜杠"，
-                // 在资源管理器里看着就是整条路径挤成一个文件名。
+                // zip 规范（APPNOTE 4.4.17.1）要求条目名用正斜杠。
                 var relative = NormalizeName(options.StoreFullPaths ? item.Relative : Path.GetFileName(item.FullPath));
                 if (item.IsDirectory)
                 {
                     if (relative.Length == 0) continue;
-                    zip.CreateEntry(relative.TrimEnd('/') + "/", level);
+                    var dirName = UniqueEntryName(used, relative.TrimEnd('/'));
+                    zip.CreateEntry(dirName + "/", level);
                     continue;
                 }
+                relative = UniqueEntryName(used, relative);
                 var entry = zip.CreateEntry(relative, level);
-                entry.LastWriteTime = File.GetLastWriteTime(item.FullPath);
+                // ZIP 的 DOS 时间只能表示 1980–2107；老照片/老资料的时间戳早于 1980 时
+                // 以前直接抛 ArgumentOutOfRangeException 把整个压缩打断。
+                entry.LastWriteTime = ClampZipTime(SafeLastWriteTime(item.FullPath));
                 using var input = File.OpenRead(item.FullPath);
                 using var output = entry.Open();
                 CopyWithProgress(input, output, progress, ProgressPhase.Compressing,
-                    index++, all.Count, item.FullPath, input.Length, ct);
+                    fileIndex++, fileTotal, item.FullPath, input.Length, ct);
             }
+        }
+
+        /// <summary>同名条目去重：两个不同目录里的 same.txt 同时拖进来时，后一个叫 same (2).txt。</summary>
+        private static string UniqueEntryName(HashSet<string> used, string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name;
+            if (used.Add(name)) return name;
+            var slash = name.LastIndexOf('/');
+            var dir = slash >= 0 ? name.Substring(0, slash + 1) : "";
+            var leaf = slash >= 0 ? name.Substring(slash + 1) : name;
+            var ext = Path.GetExtension(leaf);
+            var stem = ext.Length > 0 ? leaf.Substring(0, leaf.Length - ext.Length) : leaf;
+            for (var i = 2; i < 100000; i++)
+            {
+                var candidate = dir + stem + " (" + i + ")" + ext;
+                if (used.Add(candidate)) return candidate;
+            }
+            var fallback = dir + leaf + "." + Guid.NewGuid().ToString("N").Substring(0, 6);
+            used.Add(fallback);
+            return fallback;
+        }
+
+        private static DateTime SafeLastWriteTime(string path)
+        {
+            try { return File.GetLastWriteTime(path); }
+            catch { return DateTime.Now; }
+        }
+
+        private static DateTimeOffset ClampZipTime(DateTime local)
+        {
+            if (local.Year < 1980) local = new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Local);
+            else if (local.Year > 2107) local = new DateTime(2107, 12, 31, 23, 59, 58, DateTimeKind.Local);
+            return new DateTimeOffset(local);
         }
 
         /// <summary>USTAR 的长度字段只有 11 位八进制，单文件上限 8 GB 减 1。</summary>
@@ -303,7 +448,9 @@ namespace YGZip.Core
         private static void CompressTar(IReadOnlyList<string> sources, string archivePath, bool gzip,
             CompressOptions options, IProgress<ProgressInfo>? progress, CancellationToken ct)
         {
-            var all = EnumerateTree(sources).ToList();
+            string fullArchive;
+            try { fullArchive = Path.GetFullPath(archivePath); } catch { fullArchive = archivePath; }
+            var all = EnumerateTree(sources, fullArchive).ToList();
             // 先扫一遍体积再动文件：超过 USTAR 上限的应当在"开始之前"就拒绝，
             // 而不是写到一半才发现，留下一个半截的 .tar。
             foreach (var item in all)
@@ -315,9 +462,11 @@ namespace YGZip.Core
                         "请改用 zip（自动 ZIP64）或 7z。");
             }
 
+            var fileTotal = all.Count(x => !x.IsDirectory);
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             using var file = File.Create(archivePath);
             using var outer = gzip
-                ? (Stream)new GZipStream(file, CompressionLevel.Optimal, leaveOpen: false)
+                ? (Stream)new GZipStream(file, gzipLevel(options), leaveOpen: false)
                 : file;
             int index = 0;
             foreach (var item in all)
@@ -327,15 +476,16 @@ namespace YGZip.Core
                 if (item.IsDirectory)
                 {
                     if (name.Length == 0) continue;
-                    WriteTarHeader(outer, name.TrimEnd('/') + "/", true, 0,
+                    WriteTarHeader(outer, UniqueEntryName(used, name.TrimEnd('/')) + "/", true, 0,
                         Directory.GetLastWriteTimeUtc(item.FullPath));
                     continue;
                 }
+                name = UniqueEntryName(used, name);
                 long length = new FileInfo(item.FullPath).Length;
                 WriteTarHeader(outer, name, false, length, File.GetLastWriteTimeUtc(item.FullPath));
                 using var input = File.OpenRead(item.FullPath);
                 CopyWithProgress(input, outer, progress, ProgressPhase.Compressing,
-                    index++, all.Count, item.FullPath, length, ct);
+                    index++, fileTotal, item.FullPath, length, ct);
                 long pad = (512 - (length % 512)) % 512;
                 if (pad > 0)
                 {
@@ -347,8 +497,14 @@ namespace YGZip.Core
             outer.Flush();
         }
 
+        private static CompressionLevel gzipLevel(CompressOptions options) =>
+            options.Level <= 0 ? CompressionLevel.NoCompression
+            : options.Level <= 2 ? CompressionLevel.Fastest
+            : options.Level >= 7 ? CompressionLevel.SmallestSize
+            : CompressionLevel.Optimal;
+
         private static void CompressSingle(IReadOnlyList<string> sources, string archivePath, string format,
-            IProgress<ProgressInfo>? progress, CancellationToken ct)
+            CompressOptions options, IProgress<ProgressInfo>? progress, CancellationToken ct)
         {
             if (sources.Count != 1) throw new ArgumentException($"{format} 只能压缩单个文件。");
             var source = sources[0].TrimEnd('*');
@@ -356,11 +512,13 @@ namespace YGZip.Core
 
             using var input = File.OpenRead(source);
             using var output = File.Create(archivePath);
+            var lvl = gzipLevel(options);
             using Stream compressor = format switch
             {
-                "gz" or "gzip" => new GZipStream(output, CompressionLevel.Optimal, leaveOpen: false),
-                "br" => new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: false),
-                "deflate" => new DeflateStream(output, CompressionLevel.Optimal, leaveOpen: false),
+                "gz" or "gzip" => new GZipStream(output, lvl, leaveOpen: false),
+                // Brotli 质量 0–11：按用户选的级别走（以前固定 Optimal，级别下拉对它没作用）。
+                "br" => new BrotliStream(output, options.Level <= 2 ? CompressionLevel.Fastest : options.Level >= 7 ? CompressionLevel.SmallestSize : CompressionLevel.Optimal, leaveOpen: false),
+                "deflate" => new DeflateStream(output, lvl, leaveOpen: false),
                 _ => throw new ArgumentException("不支持的单文件格式：" + format)
             };
             CopyWithProgress(input, compressor, progress, ProgressPhase.Compressing, 0, 1, source, input.Length, ct);
@@ -384,7 +542,7 @@ namespace YGZip.Core
                 var crcErrors = new List<string>();
                 try
                 {
-                    using var zip = ZipFile.OpenRead(archivePath);
+                    using var zip = OpenZip(archivePath, options.LegacyCodePage);
                     foreach (var e in zip.Entries)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
@@ -399,16 +557,33 @@ namespace YGZip.Core
                         }
                         if (target == null) continue;
                         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                        using var input = e.Open();
-                        using var output = File.Create(target);
-                        var crc = new Crc32();
-                        CopyWithProgress(input, output, progress, ProgressPhase.Extracting,
-                            0, 1, entryName, e.Length, cancellationToken, crc);
-                        // .NET 的 ZipArchiveEntry.Open() 不会替你校验 CRC，解出来坏了也照写不误。
-                        if (e.Length > 0 && crc.Value != e.Crc32)
-                            crcErrors.Add($"{entryName}（包内 {e.Crc32:X8}，实际 {crc.Value:X8}）");
-                        if (options.RestoreAttributes)
-                            File.SetLastWriteTime(target, e.LastWriteTime.DateTime);
+                        // 先写 .ygzpart 临时文件，CRC 通过后再换名：中途取消/出错不会留下半截文件，
+                        // 也不会把原来已有的同名文件毁掉。
+                        var part = target + ".ygzpart";
+                        try
+                        {
+                            var crc = new Crc32();
+                            using (var input = e.Open())
+                            using (var output = File.Create(part))
+                            {
+                                CopyWithProgress(input, output, progress, ProgressPhase.Extracting,
+                                    0, 1, entryName, e.Length, cancellationToken, crc);
+                            }
+                            if (e.Length > 0 && crc.Value != e.Crc32)
+                            {
+                                crcErrors.Add($"{entryName}（包内 {e.Crc32:X8}，实际 {crc.Value:X8}）");
+                                continue;
+                            }
+                            File.Move(part, target, true);
+                            if (options.RestoreAttributes)
+                            {
+                                try { File.SetLastWriteTime(target, e.LastWriteTime.DateTime); } catch { }
+                            }
+                        }
+                        finally
+                        {
+                            try { if (File.Exists(part)) File.Delete(part); } catch { }
+                        }
                     }
                 }
                 catch (InvalidDataException ex) when (
@@ -449,10 +624,29 @@ namespace YGZip.Core
                     if (target == null) { reader.Skip(); continue; }
 
                     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                    using (var output = File.Create(target))
-                        reader.CopyTo(output);
-                    if (options.RestoreAttributes)
-                        File.SetLastWriteTimeUtc(target, h.ModificationTime.UtcDateTime);
+                    var part = target + ".ygzpart";
+                    try
+                    {
+                        using (var output = File.Create(part))
+                            reader.CopyTo(output);
+                        File.Move(part, target, true);
+                        if (options.RestoreAttributes)
+                        {
+                            try { File.SetLastWriteTimeUtc(target, h.ModificationTime.UtcDateTime); } catch { }
+                        }
+                    }
+                    finally
+                    {
+                        try { if (File.Exists(part)) File.Delete(part); } catch { }
+                    }
+                }
+                if (!reader.SawEndMarker)
+                    throw new InvalidDataException("tar 压缩包不完整（缺少结束块，可能被截断）。");
+                if (format == "tgz")
+                {
+                    // 读到底让 GZipStream 校验 CRC/ISIZE（截断的 gzip 尾部会在这里抛出来）
+                    var buf = new byte[8192];
+                    while (decoded.Read(buf, 0, buf.Length) > 0) { }
                 }
                 return Task.CompletedTask;
             }
@@ -461,17 +655,26 @@ namespace YGZip.Core
             var baseName = Path.GetFileNameWithoutExtension(archivePath);
             var singleTarget = ResolveTarget(root, baseName, options) ?? Path.Combine(root, baseName);
             Directory.CreateDirectory(Path.GetDirectoryName(singleTarget)!);
-            using (var input = File.OpenRead(archivePath))
-            using (Stream decoder = format switch
+            var singlePart = singleTarget + ".ygzpart";
+            try
             {
-                "gz" or "gzip" => new GZipStream(input, CompressionMode.Decompress, leaveOpen: false),
-                "br" => new BrotliStream(input, CompressionMode.Decompress, leaveOpen: false),
-                "deflate" => new DeflateStream(input, CompressionMode.Decompress, leaveOpen: false),
-                _ => throw new ArgumentException("不支持的单文件格式：" + format)
-            })
-            using (var output = File.Create(singleTarget))
-                CopyWithProgress(decoder, output, progress, ProgressPhase.Extracting,
-                    0, 1, baseName, -1, cancellationToken);
+                using (var input = File.OpenRead(archivePath))
+                using (Stream decoder = format switch
+                {
+                    "gz" or "gzip" => new GZipStream(input, CompressionMode.Decompress, leaveOpen: false),
+                    "br" => new BrotliStream(input, CompressionMode.Decompress, leaveOpen: false),
+                    "deflate" => new DeflateStream(input, CompressionMode.Decompress, leaveOpen: false),
+                    _ => throw new ArgumentException("不支持的单文件格式：" + format)
+                })
+                using (var output = File.Create(singlePart))
+                    CopyWithProgress(decoder, output, progress, ProgressPhase.Extracting,
+                        0, 1, baseName, -1, cancellationToken);
+                File.Move(singlePart, singleTarget, true);
+            }
+            finally
+            {
+                try { if (File.Exists(singlePart)) File.Delete(singlePart); } catch { }
+            }
             return Task.CompletedTask;
         }
 
@@ -605,6 +808,9 @@ namespace YGZip.Core
 
             public TarHeader Current { get; private set; } = new();
 
+            /// <summary>是否读到了规范要求的全零结束块。没读到就被 EOF 打断 = 包被截断。</summary>
+            public bool SawEndMarker { get; private set; }
+
             public bool MoveNext()
             {
                 Skip();
@@ -614,7 +820,7 @@ namespace YGZip.Core
                 {
                     _ct.ThrowIfCancellationRequested();
                     if (!ReadBlock()) return false;
-                    if (IsAllZero(_block)) return false;
+                    if (IsAllZero(_block)) { SawEndMarker = true; return false; }
 
                     VerifyChecksum();
 
@@ -676,7 +882,9 @@ namespace YGZip.Core
                 while (count > 0)
                 {
                     var got = _stream.Read(buffer, 0, (int)Math.Min(buffer.Length, count));
-                    if (got <= 0) return;
+                    // 以前读到 EOF 直接 return：截断的 tar 会被当成"后面没东西了"，
+                    // 校验显示通过、解压少文件也不报错。现在必须明确报截断。
+                    if (got <= 0) throw new InvalidDataException("tar 数据区提前结束，压缩包被截断。");
                     count -= got;
                 }
             }
@@ -689,9 +897,11 @@ namespace YGZip.Core
                 while (total < 512)
                 {
                     var n = _stream.Read(_block, total, 512 - total);
-                    if (n <= 0) return false;
+                    if (n <= 0) break;
                     total += n;
                 }
+                if (total == 0) return false;
+                if (total < 512) throw new InvalidDataException("tar 头不完整，压缩包被截断。");
                 return true;
             }
 
@@ -773,14 +983,26 @@ namespace YGZip.Core
         /// 老实现只走 Directory.EnumerateFiles，于是空目录、以及只有空目录的层级压根不进包，
         /// 解出来自然就缺这些目录。
         /// </summary>
-        internal static IEnumerable<Item> EnumerateTree(IReadOnlyList<string> sources)
+        internal static IEnumerable<Item> EnumerateTree(IReadOnlyList<string> sources, string? excludeFile = null)
         {
+            // 不跟随重解析点（junction / 符号链接目录），否则自引用目录会无限递归把程序拖死；
+            // IgnoreInaccessible 让没有权限的目录跳过而不是中途抛异常导致整个任务失败。
+            var enumOptions = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint,
+                ReturnSpecialDirectories = false
+            };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var source in sources)
             {
                 var trimmed = source.TrimEnd('*');
                 if (File.Exists(trimmed))
                 {
-                    yield return new Item(trimmed, Path.GetFileName(trimmed), false);
+                    var full = Path.GetFullPath(trimmed);
+                    if (excludeFile != null && string.Equals(full, excludeFile, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (seen.Add(full)) yield return new Item(full, Path.GetFileName(full), false);
                     continue;
                 }
                 if (!Directory.Exists(trimmed)) continue;
@@ -790,11 +1012,18 @@ namespace YGZip.Core
                 var parent = Path.GetDirectoryName(root);
                 if (string.IsNullOrEmpty(parent)) parent = root;
 
-                yield return new Item(root, Path.GetFileName(root), true);
-                foreach (var d in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories))
-                    yield return new Item(d, Relative(parent, d), true);
-                foreach (var f in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                    yield return new Item(f, Relative(parent, f), false);
+                if (seen.Add(root)) yield return new Item(root, Path.GetFileName(root), true);
+                var dirs = new List<string>();
+                var files = new List<string>();
+                try { dirs.AddRange(Directory.EnumerateDirectories(root, "*", enumOptions)); } catch { }
+                try { files.AddRange(Directory.EnumerateFiles(root, "*", enumOptions)); } catch { }
+                foreach (var d in dirs)
+                    if (seen.Add(d)) yield return new Item(d, Relative(parent, d), true);
+                foreach (var f in files)
+                {
+                    if (excludeFile != null && string.Equals(f, excludeFile, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (seen.Add(f)) yield return new Item(f, Relative(parent, f), false);
+                }
             }
         }
 

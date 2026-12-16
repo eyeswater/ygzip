@@ -154,6 +154,12 @@ namespace YGZip.Pro
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            // 关窗口时把还在跑的任务取消掉，别留下孤儿 7z.exe 子进程在后台继续写盘。
+            foreach (var t in _tasks)
+            {
+                if (!t.IsRunning) continue;
+                try { t.Cts?.Cancel(); } catch { }
+            }
             var s = App.Settings;
             if (s.RememberWindow) { s.Left = Left; s.Top = Top; s.Width = Width; s.Height = Height; }
             s.Save();
@@ -271,9 +277,10 @@ namespace YGZip.Pro
             return item;
         }
 
-        private async Task RunTask(TaskItem item, Func<IProgress<ProgressInfo>, CancellationToken, Task> action,
+        private async Task<bool> RunTask(TaskItem item, Func<IProgress<ProgressInfo>, CancellationToken, Task> action,
                                    string? openTarget = null)
         {
+            bool ok = false;
             var sw = Stopwatch.StartNew();
             var progress = new Progress<ProgressInfo>(x =>
             {
@@ -299,6 +306,7 @@ namespace YGZip.Pro
                     item.OpenVisibility = Visibility.Visible;
                 }
                 Status.Text = $"{item.KindText}完成：{item.Title}";
+                ok = true;
             }
             catch (OperationCanceledException)
             {
@@ -324,6 +332,7 @@ namespace YGZip.Pro
                 try { item.Cts?.Dispose(); } catch { }
                 UpdateTaskChrome();
             }
+            return ok;
         }
 
         private void UpdateTaskChrome()
@@ -395,6 +404,14 @@ namespace YGZip.Pro
 
             if (string.IsNullOrWhiteSpace(baseName)) baseName = "archive";
             foreach (var c in Path.GetInvalidFileNameChars()) baseName = baseName.Replace(c, '_');
+            // 单文件容器（gz/br/deflate/rgc/mbit）不保存原文件名，解压时是"去掉压缩包后缀"命名。
+            // 所以默认名要把原文件名连同后缀一起保留：report.pdf → report.pdf.gz → 解出 report.pdf。
+            if (sources.Count == 1 && File.Exists(sources[0]) && ArchiveService.IsSingleFileContainer(format))
+            {
+                var full = Path.GetFileName(sources[0]);
+                foreach (var c in Path.GetInvalidFileNameChars()) full = full.Replace(c, '_');
+                if (!string.IsNullOrWhiteSpace(full)) return full + "." + format;
+            }
             return baseName + "." + format;
         }
 
@@ -433,7 +450,7 @@ namespace YGZip.Pro
                        + "|内置引擎可解|*.zip;*.tar;*.gz;*.tgz;*.br;*.deflate;*.rgc;*.mbit"
                        + "|所有文件|*.*"
             };
-            if (dlg.ShowDialog() == true) _ = OpenArchive(dlg.FileName, false);
+            if (dlg.ShowDialog(this) == true) _ = OpenArchive(dlg.FileName, false);
         }
 
         private void Recent_DoubleClick(object sender, MouseButtonEventArgs e)
@@ -485,18 +502,22 @@ namespace YGZip.Pro
                 // 呆瓜用户不想每次都从头点目录：接着上次存的地方开始
                 InitialDirectory = ResolveOutputDir(sources)
             };
-            if (save.ShowDialog() != true) return;
+            if (save.ShowDialog(this) != true) return;
             string target = save.FileName;
+            string format = ArchiveService.GuessFormat(target);
+            // 用户填的后缀未必能压（比如 .rar、手滑打成 .zpi）。以前是默默把 zip 写进那个名字里，
+            // 双击照样打不开。现在补上正确后缀并说一声。
+            if (!ArchiveService.CanCompressTo(format))
+            {
+                format = "zip";
+                target += ".zip";
+            }
             try
             {
                 var dir = Path.GetDirectoryName(target);
                 if (!string.IsNullOrEmpty(dir)) { App.Settings.LastOutputDir = dir; App.Settings.Save(); }
             }
             catch { /* 记不住就算了，不影响压缩 */ }
-            string format = ArchiveService.GuessFormat(target);
-            // 用户填的后缀未必能压（比如 .rar）。回退到 zip 而不是 7z：
-            // 7z 需要外部 7z.exe，没有的话这一步会直接炸；zip 是内置引擎一定在。
-            if (!ArchiveService.CanCompressTo(format)) format = "zip";
             // 用户在面板里选的格式可能被后缀改掉（比如把 .7z 存成 .zip），
             // 那就以真实后缀为准，但级别/固实这些还是按他刚才选的走。
             var opt = preset == null ? ArchiveService.DefaultsFor(format) : WithFormat(preset, format);
@@ -511,18 +532,61 @@ namespace YGZip.Pro
             }, target);
         }
 
+        /// <summary>
+        /// 目标目录已有内容时问一句，不再静默覆盖（以前选错目录会把旧文件直接盖掉）。
+        /// 返回 null = 用户取消。
+        /// </summary>
+        private OverwriteMode? AskOverwrite(string destination, string archivePath)
+        {
+            try
+            {
+                if (!Directory.Exists(destination)) return OverwriteMode.Overwrite;
+                bool any;
+                try { any = Directory.EnumerateFileSystemEntries(destination).Any(); }
+                catch { any = false; }
+                if (!any) return OverwriteMode.Overwrite;
+            }
+            catch { return OverwriteMode.Overwrite; }
+
+            var r = MessageBox.Show(this,
+                $"目标文件夹里已经有东西了：\n{destination}\n\n" +
+                "是：覆盖同名文件（旧文件被替换）\n" +
+                "否：保留旧文件，新解出的同名文件自动改名\n" +
+                "取消：不折腾了",
+                "YGZip", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
+            return r switch
+            {
+                MessageBoxResult.Yes => OverwriteMode.Overwrite,
+                MessageBoxResult.No => OverwriteMode.Rename,
+                _ => null
+            };
+        }
+
+        /// <summary>临时工作目录：优先放在压缩包所在目录（同盘，移动快，也不往 C 盘塞东西）。</summary>
+        private static string MakeWorkDir(string archivePath, string prefix)
+        {
+            string baseDir;
+            try { baseDir = Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Path.GetTempPath(); }
+            catch { baseDir = Path.GetTempPath(); }
+            string dir = Path.Combine(baseDir, prefix + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
         private void Extract_Click(object? sender, RoutedEventArgs e)
         {
             if (_archive == null) { MessageBox.Show(this, "请先打开压缩包。", "YGZip"); return; }
-            var folder = new System.Windows.Forms.FolderBrowserDialog { SelectedPath = ArchiveService.SuggestExtractDirectory(_archive.ArchivePath), Description = "解压到" };
-            if (folder.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+            var folder = FolderPicker.Pick(this, "解压到", ArchiveService.SuggestExtractDirectory(_archive.ArchivePath));
+            if (string.IsNullOrEmpty(folder)) return;
 
-            var opt = ArchiveService.DefaultsForExtract(_archive.ArchivePath, folder.SelectedPath);
-            opt.Overwrite = OverwriteMode.Overwrite;
+            var overwrite = AskOverwrite(folder, _archive.ArchivePath);
+            if (overwrite == null) return;
+            var opt = ArchiveService.DefaultsForExtract(_archive.ArchivePath, folder);
+            opt.Overwrite = overwrite.Value;
             string path = _archive.ArchivePath;
             var item = NewTask("解压", Path.GetFileName(path));
             NavigateTo("Tasks");
-            _ = RunTask(item, (p, ct) => _engine.ExtractAsync(path, opt, p, ct), folder.SelectedPath);
+            _ = RunTask(item, (p, ct) => _engine.ExtractAsync(path, opt, p, ct), folder);
         }
 
         /// <summary>
@@ -537,21 +601,19 @@ namespace YGZip.Pro
                 Filter = "全部支持的压缩包|*.7z;*.zip;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.tbz2;*.txz;*.cab;*.iso;*.wim;*.br;*.deflate;*.rgc;*.mbit"
                        + "|所有文件|*.*"
             };
-            if (dlg.ShowDialog() != true) return;
+            if (dlg.ShowDialog(this) != true) return;
 
-            var folder = new System.Windows.Forms.FolderBrowserDialog
-            {
-                SelectedPath = ArchiveService.SuggestExtractDirectory(dlg.FileName),
-                Description = "解压到"
-            };
-            if (folder.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+            string dest = FolderPicker.Pick(this, "解压到", ArchiveService.SuggestExtractDirectory(dlg.FileName))
+                          ?? ArchiveService.SuggestExtractDirectory(dlg.FileName);
+            var overwrite = AskOverwrite(dest, dlg.FileName);
+            if (overwrite == null) return;
 
             string path = dlg.FileName;
-            var opt = ArchiveService.DefaultsForExtract(path, folder.SelectedPath);
-            opt.Overwrite = OverwriteMode.Overwrite;
+            var opt = ArchiveService.DefaultsForExtract(path, dest);
+            opt.Overwrite = overwrite.Value;
             var item = NewTask("解压", Path.GetFileName(path));
             NavigateTo("Tasks");
-            _ = RunTask(item, (p, ct) => _engine.ExtractAsync(path, opt, p, ct), folder.SelectedPath);
+            _ = RunTask(item, (p, ct) => _engine.ExtractAsync(path, opt, p, ct), dest);
         }
 
         private async void Test_Click(object sender, RoutedEventArgs e)
@@ -568,32 +630,50 @@ namespace YGZip.Pro
         private async void Delete_Click(object sender, RoutedEventArgs e)
         {
             if (_archive == null || Entries.SelectedItem is not ProRow row) { MessageBox.Show(this, "请先选择条目。", "YGZip"); return; }
-            if (MessageBox.Show(this, "删除条目需要重写整个压缩包，继续？", "YGZip", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-            string temp = Path.Combine(Path.GetTempPath(), "ygzip-pro-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(temp);
             string path = _archive.ArchivePath, format = _archive.Format;
+            // 单文件容器只有一个条目，删了就没东西可打包了；加密包重打包会丢掉口令设置（甚至变明文）。
+            if (ArchiveService.IsSingleFileContainer(ArchiveService.GuessFormat(path)) || _archive.Entries.Count <= 1)
+            {
+                MessageBox.Show(this, "这个压缩包只有一个文件/条目，删掉后就没内容可留了。要移除它，直接删压缩包本身即可。", "YGZip");
+                return;
+            }
+            if (_archive.HasPassword)
+            {
+                MessageBox.Show(this, "加密压缩包暂时不支持删除条目（重打包会丢失加密设置）。", "YGZip");
+                return;
+            }
+            if (MessageBox.Show(this, "删除条目需要重写整个压缩包，继续？", "YGZip", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            string temp = MakeWorkDir(path, ".ygz-rebuild-");
+            bool ok = false;
             try
             {
                 var opt = ArchiveService.DefaultsForExtract(path, temp); opt.Overwrite = OverwriteMode.Overwrite;
                 var job = NewTask("重建", Path.GetFileName(path));
-                await RunTask(job, async (p, ct) =>
+                NavigateTo("Tasks");
+                ok = await RunTask(job, async (p, ct) =>
                 {
                     await _engine.ExtractAsync(path, opt, p, ct);
-                    string full = Path.Combine(temp, row.Path.Replace('/', Path.DirectorySeparatorChar));
+                    string full = Path.GetFullPath(Path.Combine(temp, row.Path.Replace('/', Path.DirectorySeparatorChar)));
+                    string root = Path.GetFullPath(temp) + Path.DirectorySeparatorChar;
+                    if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("条目路径越界：" + row.Path);
                     if (File.Exists(full)) File.Delete(full); else if (Directory.Exists(full)) Directory.Delete(full, true);
-                    await _engine.CompressAsync(Directory.EnumerateFileSystemEntries(temp).ToArray(), path, ArchiveService.DefaultsFor(format), p, ct);
+                    var sources = Directory.EnumerateFileSystemEntries(temp).ToArray();
+                    if (sources.Length == 0) throw new InvalidOperationException("删掉这个条目后压缩包就空了，已取消。");
+                    var copt = ArchiveService.DefaultsFor(format);
+                    copt.Format = format;
+                    await _engine.CompressAsync(sources, path, copt, p, ct);
                 });
-                await OpenArchive(path, false);
             }
             catch (Exception ex) { MessageBox.Show(this, ex.Message, "YGZip", MessageBoxButton.OK, MessageBoxImage.Error); }
             finally { try { Directory.Delete(temp, true); } catch { } }
+            if (ok) await OpenArchive(path, false);
         }
 
         private async void View_Click(object sender, RoutedEventArgs e)
         {
             if (_archive == null || Entries.SelectedItem is not ProRow row || row.Entry.IsDirectory) return;
-            string temp = Path.Combine(Path.GetTempPath(), "ygzip-pro-view-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(temp);
+            string temp = MakeWorkDir(_archive.ArchivePath, ".ygz-view-");
             try
             {
                 var opt = ArchiveService.DefaultsForExtract(_archive.ArchivePath, temp);
@@ -612,13 +692,14 @@ namespace YGZip.Pro
         private void BatchExtract_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "选择多个压缩包", Multiselect = true, Filter = "压缩包|*.7z;*.zip;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz|所有文件|*.*" };
-            if (dlg.ShowDialog() != true) return;
+            if (dlg.ShowDialog(this) != true) return;
 
             NavigateTo("Tasks");
             foreach (var f in dlg.FileNames)
             {
                 var opt = ArchiveService.DefaultsForExtract(f);
-                opt.Overwrite = OverwriteMode.Overwrite;
+                // 批量解压各解各的同名文件夹，万一撞名就自动改名，不覆盖也不打断整批。
+                opt.Overwrite = OverwriteMode.Rename;
                 opt.DestinationDirectory = ArchiveService.SuggestExtractDirectory(f);
                 string path = f;
                 var item = NewTask("解压", Path.GetFileName(path));
@@ -626,16 +707,38 @@ namespace YGZip.Pro
             }
         }
 
-        private void Hash_Click(object sender, RoutedEventArgs e)
+        private async void Hash_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "选择文件计算校验值", Multiselect = false, Filter = "所有文件|*.*" };
-            if (dlg.ShowDialog() != true) return;
-            using var sha = SHA256.Create(); using var md5 = MD5.Create();
-            using var s = File.OpenRead(dlg.FileName);
-            string sha256 = Convert.ToHexString(sha.ComputeHash(s));
-            s.Position = 0;
-            string md5hex = Convert.ToHexString(md5.ComputeHash(s));
-            ToolResult.Text = $"{dlg.FileName}\nSHA-256: {sha256}\nMD5:     {md5hex}";
+            if (dlg.ShowDialog(this) != true) return;
+            string file = dlg.FileName;
+            // 大文件算哈希可能要好几秒，以前在 UI 线程同步算，窗口直接卡死。现在丢后台。
+            string sha256 = "", md5hex = "";
+            ToolResult.Text = "正在计算 " + Path.GetFileName(file) + " …";
+            try
+            {
+                (sha256, md5hex) = await Task.Run(() =>
+                {
+                    using var sha = SHA256.Create();
+                    using var md5 = MD5.Create();
+                    using var s = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.SequentialScan);
+                    byte[] buffer = new byte[1 << 20];
+                    int n;
+                    while ((n = s.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        sha.TransformBlock(buffer, 0, n, null, 0);
+                        md5.TransformBlock(buffer, 0, n, null, 0);
+                    }
+                    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    md5.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    return (Convert.ToHexString(sha.Hash!), Convert.ToHexString(md5.Hash!));
+                });
+                ToolResult.Text = $"{file}\nSHA-256: {sha256}\nMD5:     {md5hex}";
+            }
+            catch (Exception ex)
+            {
+                ToolResult.Text = "计算失败：" + ex.GetBaseException().Message;
+            }
         }
 
         private void Diagnose_Click(object sender, RoutedEventArgs e)
@@ -671,19 +774,33 @@ namespace YGZip.Pro
             Status.Text = "设置已保存";
         }
 
-        private void Window_DragOver(object sender, DragEventArgs e) => e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
-        private void Window_Drop(object sender, DragEventArgs e)
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        /// <summary>
+        /// 拖放统一入口。DropZone_Drop 和 Window_Drop 以前各自处理又不设 Handled，
+        /// 拖到虚线框里事件冒泡会跑两遍（弹两个保存框/排两个任务）。
+        /// </summary>
+        private void HandleDrop(DragEventArgs e)
         {
             if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
             // 单个压缩包 = 想打开；其余（多文件、文件夹）直接进压缩流程，不再让用户重选一遍
             if (paths.Length == 1 && File.Exists(paths[0]) && ArchiveService.IsArchive(paths[0])) _ = OpenArchive(paths[0], false);
             else StartCompress(paths);
         }
+
+        private void Window_Drop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            HandleDrop(e);
+        }
         private void DropZone_Drop(object sender, DragEventArgs e)
         {
-            if (!e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetData(DataFormats.FileDrop) is not string[] paths || paths.Length == 0) return;
-            if (paths.Length == 1 && File.Exists(paths[0]) && ArchiveService.IsArchive(paths[0])) _ = OpenArchive(paths[0], false);
-            else StartCompress(paths);
+            e.Handled = true;
+            HandleDrop(e);
         }
     }
 }

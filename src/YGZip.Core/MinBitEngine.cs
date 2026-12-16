@@ -345,8 +345,16 @@ namespace YGZip.Core
             }
             if (target != null)
             {
-                File.WriteAllBytes(target, raw);
-                if (options.RestoreAttributes) File.SetLastWriteTime(target, DateTime.Now);
+                cancellationToken.ThrowIfCancellationRequested();
+                // 先写临时文件再换名：中途失败不会留下半截文件或毁掉旧文件。
+                var part = target + ".ygzpart";
+                try
+                {
+                    File.WriteAllBytes(part, raw);
+                    File.Move(part, target, true);
+                }
+                finally { try { if (File.Exists(part)) File.Delete(part); } catch { } }
+                if (options.RestoreAttributes) try { File.SetLastWriteTime(target, DateTime.Now); } catch { }
             }
             progress?.Report(new ProgressInfo { Phase = ProgressPhase.Extracting, Percent = 100, Message = "完成" });
             return Task.CompletedTask;

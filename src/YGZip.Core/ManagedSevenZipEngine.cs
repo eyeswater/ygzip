@@ -211,7 +211,10 @@ public sealed class ManagedSevenZipEngine : IArchiveEngine
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
         // 枚举文件（不含目录条目；空文件以 0 字节保留）。目录层级由文件相对路径在解压时重建。
-        var items = ManagedEngine.EnumerateTree(sources)
+        // 排除目标压缩包自身：存到源文件夹里时不能把（旧）压缩包也装进新包。
+        string fullArchive;
+        try { fullArchive = Path.GetFullPath(archivePath); } catch { fullArchive = archivePath; }
+        var items = ManagedEngine.EnumerateTree(sources, fullArchive)
             .Where(i => !i.IsDirectory)
             .ToList();
 

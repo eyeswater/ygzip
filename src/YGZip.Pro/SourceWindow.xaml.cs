@@ -42,7 +42,23 @@ namespace YGZip.Pro
             public override string ToString() => _label;
         }
 
-        public SourceWindow() => InitializeComponent();
+        public SourceWindow()
+        {
+            InitializeComponent();
+            // 支持把文件/文件夹直接拖进这个窗口
+            AllowDrop = true;
+            DragOver += (_, e) =>
+            {
+                e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            Drop += (_, e) =>
+            {
+                e.Handled = true;
+                if (e.Data.GetDataPresent(DataFormats.FileDrop) && e.Data.GetData(DataFormats.FileDrop) is string[] paths)
+                    Add(paths);
+            };
+        }
 
         public SourceWindow(string? defaultFormat) : this() => FillOptions(defaultFormat);
 
@@ -125,14 +141,9 @@ namespace YGZip.Pro
 
         private void AddFolder_Click(object sender, RoutedEventArgs e)
         {
-            using var dlg = new System.Windows.Forms.FolderBrowserDialog
-            {
-                Description = "选择要压缩的文件夹（整个目录会被打包）",
-                UseDescriptionForTitle = true,
-                ShowNewFolderButton = false
-            };
-            if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
-                Add(new[] { dlg.SelectedPath });
+            string? dir = FolderPicker.Pick(this, "选择要压缩的文件夹（整个目录会被打包）",
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            if (!string.IsNullOrWhiteSpace(dir)) Add(new[] { dir });
         }
 
         private void Remove_Click(object sender, RoutedEventArgs e)

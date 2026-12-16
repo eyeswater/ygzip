@@ -53,13 +53,35 @@ namespace YGZip.Core
             return ext.TrimStart('.');
         }
 
+        /// <summary>单文件容器格式：一次只装一个文件，不带目录树（gz/br/deflate/rgc/mbit）。</summary>
+        public static bool IsSingleFileContainer(string format) =>
+            format is "gz" or "gzip" or "br" or "deflate" or "rgc" or "mbit";
+
+        /// <summary>
+        /// 这些扩展名底层也是 ZIP（PK 头），但它们是文档/安装包，不是压缩包。
+        /// 拖一个 .docx 进来应当去压缩，而不是被当成压缩包展开成一堆 XML。
+        /// </summary>
+        private static readonly HashSet<string> ZipBasedNonArchives = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".docx", ".docm", ".xlsx", ".xlsm", ".xlsb", ".pptx", ".pptm",
+            ".odt", ".ods", ".odp", ".ott", ".ots", ".otp",
+            ".epub", ".apk", ".aab", ".jar", ".war", ".ear", ".aar",
+            ".nupkg", ".vsix", ".msix", ".msixbundle", ".appx", ".appxbundle",
+            ".xps", ".oxps", ".usdz", ".kmz", ".ipa", ".whl", ".egg",
+            ".crx", ".xpi", ".fbx", ".sb3", ".sketch", ".fig"
+        };
+
         /// <summary>是否为可识别的压缩包（含只读格式）。</summary>
         public static bool IsArchive(string path)
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            var fileExt = Path.GetExtension(path);
+            if (ZipBasedNonArchives.Contains(fileExt)) return false;
             var ext = "." + GuessFormat(path);
             if (Compressible.Contains(ext, StringComparer.OrdinalIgnoreCase)) return true;
             if (ReadOnly.Contains(ext, StringComparer.OrdinalIgnoreCase)) return true;
+            // 只有扩展名不认识时才看魔数；已知的普通文件（.txt/.jpg/...）不去嗅探。
+            if (!string.IsNullOrEmpty(fileExt)) return false;
             return LooksLikeSevenZipHeader(path) || LooksLikeZipHeader(path);
         }
 
@@ -79,12 +101,16 @@ namespace YGZip.Core
         /// <summary>推断解压目标："同名文件夹"。stats.cs 里 D:\a\demo.zip → D:\a\demo\</summary>
         public static string SuggestExtractDirectory(string archivePath, string? baseDirectory = null)
         {
+            var baseDir = baseDirectory ?? Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory;
+            // 单文件容器（.gz/.br/.deflate/.rgc/.mbit）解出来就是一个文件，落在压缩包旁边即可，
+            // 不该再套一层同名文件夹（以前会解出 x\x 这种套娃）。
+            if (IsSingleFileContainer(GuessFormat(archivePath))) return baseDir;
+
             var name = Path.GetFileNameWithoutExtension(archivePath);
             var doubleExtGuarded = GuessFormat(archivePath) is "tgz" or "tbz2" or "txz" or "tzst"
                 ? Path.GetFileNameWithoutExtension(name)
                 : name;
 
-            var baseDir = baseDirectory ?? Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Environment.CurrentDirectory;
             return Path.Combine(baseDir, doubleExtGuarded);
         }
 
@@ -99,6 +125,9 @@ namespace YGZip.Core
                 ? Path.GetFileName(dir.TrimEnd('\\')) is { Length: > 0 } n ? n : "archive"
                 : Path.GetFileName(first);
             var ext = "." + format.TrimStart('.');
+            // 单文件容器沿用原文件名：report.pdf → report.pdf.gz，解压时去掉 .gz 就能还原成 report.pdf。
+            if (sources.Count == 1 && IsSingleFileContainer(format) && File.Exists(first))
+                return Path.Combine(dir, Path.GetFileName(first) + ext);
             return Path.Combine(dir, baseName + ext);
         }
 

@@ -243,11 +243,15 @@ namespace YGZip.Core
             var result = await RunAsync(args, ProgressPhase.Compressing, progress, cancellationToken)
                 .ConfigureAwait(false);
 
-            if (result.ExitCode > 1)
+            // 7z 退出码 1 = 有警告（典型：某个文件被占用/无权限被跳过）。以前只拦 >1，
+            // 结果文件被跳过也显示"完成"，用户拿到的是缺文件的包。现在按失败上报，
+            // 配合路由层的原子写入，原包不会被破坏、也不会留下半成品。
+            if (result.ExitCode != 0)
             {
+                var prefix = result.ExitCode == 1 ? "压缩未完成（有文件无法读取或被占用，退出码 1）" : $"压缩失败（退出码 {result.ExitCode}）";
                 throw new ArchiveException(
-                    $"压缩失败（退出码 {result.ExitCode}）：{FirstErrorLine(result.StdOut + result.StdErr)}",
-                    result.ExitCode, result.StdOut + result.StdErr);
+                    $"{prefix}：{FailureSummary(result.StdOut + result.StdErr)}",
+                    result.ExitCode == 1 ? 1 : result.ExitCode, result.StdOut + result.StdErr);
             }
         }
 
@@ -294,11 +298,12 @@ namespace YGZip.Core
             var result = await RunAsync(args, ProgressPhase.Extracting, progress, cancellationToken)
                 .ConfigureAwait(false);
 
-            if (result.ExitCode > 1)
+            if (result.ExitCode != 0)
             {
+                var prefix = result.ExitCode == 1 ? "解压未完成（有文件未能写出，退出码 1）" : $"解压失败（退出码 {result.ExitCode}）";
                 throw new ArchiveException(
-                    $"解压失败（退出码 {result.ExitCode}）：{FirstErrorLine(result.StdOut + result.StdErr)}",
-                    result.ExitCode, result.StdOut + result.StdErr);
+                    $"{prefix}：{FailureSummary(result.StdOut + result.StdErr)}",
+                    result.ExitCode == 1 ? 1 : result.ExitCode, result.StdOut + result.StdErr);
             }
         }
 
@@ -496,6 +501,25 @@ namespace YGZip.Core
         {
             var t = line.Trim();
             return t.EndsWith("%", StringComparison.Ordinal) && t.IndexOf('%') is > 0 and < 6;
+        }
+
+        private static string FailureSummary(string output)
+        {
+            if (string.IsNullOrWhiteSpace(output)) return "(无输出)";
+            var lines = output.Split('\n').Select(l => l.Trim())
+                .Where(l => l.Length > 0 && !IsProgressLine(l)).ToList();
+            var hit = lines.Where(l =>
+                    l.StartsWith("WARNING", StringComparison.OrdinalIgnoreCase) ||
+                    l.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase) ||
+                    l.Contains("cannot", StringComparison.OrdinalIgnoreCase) ||
+                    l.Contains("Can not", StringComparison.OrdinalIgnoreCase) ||
+                    l.Contains("being used by another process", StringComparison.OrdinalIgnoreCase) ||
+                    l.Contains("Access is denied", StringComparison.OrdinalIgnoreCase) ||
+                    l.Contains("被占用", StringComparison.Ordinal))
+                .Take(3)
+                .Select(l => l.Length > 160 ? l.Substring(0, 160) + "…" : l)
+                .ToList();
+            return hit.Count > 0 ? string.Join("；", hit) : FirstErrorLine(output);
         }
 
         private static string FirstErrorLine(string output)

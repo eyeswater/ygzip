@@ -58,6 +58,8 @@ internal static class Commands
         if (sources.Count == 0) throw new CliException(2, "没有找到可压缩的文件。");
 
         var options = BuildCompressOptions(o, format);
+        // 7z 风格的 a 对已有压缩包保留"追加"语义；compress 命令始终整体替换（原子写入）。
+        options.AppendToExisting = sevenStyle && File.Exists(archive);
         var useProgress = (o.ShowProgress ?? true) && (!o.Quiet || o.Json);
 
         ui.Info($"压缩: {sources.Count} 项 → {archive}  [{format}, mx{options.Level}]");

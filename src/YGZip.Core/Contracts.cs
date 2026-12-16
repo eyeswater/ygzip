@@ -100,6 +100,12 @@ namespace YGZip.Core
         public bool StoreFullPaths { get; set; } = true;
         /// <summary>附加参数直通（不含前导 '-' 也可）。</summary>
         public List<string> ExtraArgs { get; } = new List<string>();
+        /// <summary>
+        /// true 时允许在已有压缩包上追加（7-Zip 风格 `a` / shell-add-to）。
+        /// false（默认）时目标已存在会被整体替换：引擎先写临时文件，成功后才原子换名，
+        /// 失败或取消不会毁掉原包，也不会像 7z a 那样把旧条目混进新包里。
+        /// </summary>
+        public bool AppendToExisting { get; set; }
     }
 
     /// <summary>解压选项。</summary>

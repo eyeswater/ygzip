@@ -196,24 +196,58 @@ namespace YGZip.Std
         private void MenuOpen_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog { Title = "打开压缩包", Filter = "压缩包|*.7z;*.zip;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.xz;*.cab;*.iso;*.wim|所有文件|*.*", InitialDirectory = string.IsNullOrEmpty(_settings.LastDirectory) ? null : _settings.LastDirectory };
-            if (dlg.ShowDialog() == true) { _settings.LastDirectory = Path.GetDirectoryName(dlg.FileName) ?? ""; _ = OpenArchive(dlg.FileName, false); }
+            if (dlg.ShowDialog(this) == true) { _settings.LastDirectory = Path.GetDirectoryName(dlg.FileName) ?? ""; _ = OpenArchive(dlg.FileName, false); }
         }
 
         private void MenuNew_Click(object sender, RoutedEventArgs e)
         {
-            var dlg = new CompressDialog();
+            var dlg = new CompressDialog { Owner = this };
             dlg.Format.SelectedItem = _settings.DefaultFormat;
             if (dlg.ShowDialog() == true) _ = DoCompress(dlg.Sources, dlg.ArchivePath, dlg.Options);
         }
 
-        private void MenuAdd_Click(object sender, RoutedEventArgs e)
+        private async void MenuAdd_Click(object sender, RoutedEventArgs e)
         {
             if (_archive == null) { MessageBox.Show(this, "请先打开一个压缩包。", "YGZip"); return; }
-            var dlg = new CompressDialog(new[] { _archive.ArchivePath });
+            string archivePath = _archive.ArchivePath;
+            string format = ArchiveService.GuessFormat(archivePath);
+            if (ArchiveService.IsSingleFileContainer(format))
+            {
+                MessageBox.Show(this, "单文件格式（gz/br/mbit 等）不能追加文件，请重新压缩。", "YGZip");
+                return;
+            }
+            if (_archive.HasPassword)
+            {
+                MessageBox.Show(this, "加密压缩包暂不支持追加文件（重写会丢失加密设置）。", "YGZip");
+                return;
+            }
+            var dlg = new CompressDialog { Owner = this };
             if (dlg.ShowDialog() != true) return;
-            if (MessageBox.Show(this, "将把原包解开、加入新文件后重写整个压缩包。继续？", "YGZip", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-            var sources = dlg.Sources.Concat(new[] { _archive.ArchivePath }).Distinct().ToArray();
-            _ = DoCompress(sources, dlg.ArchivePath, dlg.Options);
+            if (dlg.Sources.Count == 0) return;
+            if (MessageBox.Show(this, "将把原包解开、加入新文件后重写整个压缩包。继续？", "YGZip", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+            // 旧实现把原压缩包本身也当成源文件压进同一个包（自己压自己），还会把旧内容丢掉。
+            // 正确做法：原包解到同目录临时文件夹 → 和新增内容一起打包 → 原子替换原包。
+            string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(archivePath)) ?? Path.GetTempPath(),
+                ".ygz-add-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(temp);
+            try
+            {
+                var eopt = ArchiveService.DefaultsForExtract(archivePath, temp);
+                eopt.Overwrite = OverwriteMode.Overwrite;
+                await RunProgress("正在追加到压缩包", async (p, ct) =>
+                {
+                    await _engine.ExtractAsync(archivePath, eopt, p, ct);
+                    var sources = Directory.EnumerateFileSystemEntries(temp).Concat(dlg.Sources).ToArray();
+                    var copt = ArchiveService.DefaultsFor(format);
+                    copt.Format = format;
+                    await _engine.CompressAsync(sources, archivePath, copt, p, ct);
+                });
+                await OpenArchive(archivePath, false);
+                MessageBox.Show(this, "已追加并重写压缩包。", "YGZip");
+            }
+            catch (Exception ex) { ShowError("追加失败", ex); }
+            finally { try { Directory.Delete(temp, true); } catch { } }
         }
 
         private async Task DoCompress(IReadOnlyList<string> sources, string target, CompressOptions opt)
@@ -233,7 +267,7 @@ namespace YGZip.Std
         {
             if (_archive == null) { MessageBox.Show(this, "请先打开一个压缩包。", "YGZip"); return; }
             string dest = ArchiveService.SuggestExtractDirectory(_archive.ArchivePath);
-            var dlg = new ExtractDialog(dest, _archive.HeaderEncrypted ? "此压缩包加密了文件名，需要口令。" : "");
+            var dlg = new ExtractDialog(dest, _archive.HeaderEncrypted ? "此压缩包加密了文件名，需要口令。" : "") { Owner = this };
             if (dlg.ShowDialog() == true) _ = DoExtract(dlg.Options);
         }
 
@@ -242,7 +276,7 @@ namespace YGZip.Std
             if (_archive == null) return;
             var paths = Files.SelectedItems.Cast<EntryRow>().Select(x => x.Path).ToArray();
             if (paths.Length == 0) { MessageBox.Show(this, "请先选择条目。", "YGZip"); return; }
-            var dlg = new ExtractDialog(ArchiveService.SuggestExtractDirectory(_archive.ArchivePath), $"将解压选中的 {paths.Length} 个条目。");
+            var dlg = new ExtractDialog(ArchiveService.SuggestExtractDirectory(_archive.ArchivePath), $"将解压选中的 {paths.Length} 个条目。") { Owner = this };
             if (dlg.ShowDialog() == true)
             {
                 var opt = dlg.Options;
@@ -332,7 +366,7 @@ namespace YGZip.Std
         private void MenuSelectAll_Click(object sender, RoutedEventArgs e) => Files.SelectAll();
         private void MenuOptions_Click(object sender, RoutedEventArgs e)
         {
-            var dlg = new OptionsWindow(_settings.DefaultFormat, _settings.DefaultOverwrite, _settings.RememberWindow);
+            var dlg = new OptionsWindow(_settings.DefaultFormat, _settings.DefaultOverwrite, _settings.RememberWindow) { Owner = this };
             if (dlg.ShowDialog() == true)
             {
                 _settings.DefaultFormat = dlg.DefaultFormat;
@@ -345,14 +379,19 @@ namespace YGZip.Std
 
         private void Files_MouseDoubleClick(object sender, MouseButtonEventArgs e) => MenuView_Click(sender, e);
 
-        private void Window_DragOver(object sender, DragEventArgs e) => e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+        private void Window_DragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
 
         private void Window_Drop(object sender, DragEventArgs e)
         {
+            e.Handled = true;
             if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
             var paths = (string[])e.Data.GetData(DataFormats.FileDrop);
-            if (paths.Length == 1 && ArchiveService.IsArchive(paths[0])) { _ = OpenArchive(paths[0], false); return; }
-            var dlg = new CompressDialog(paths);
+            if (paths.Length == 1 && File.Exists(paths[0]) && ArchiveService.IsArchive(paths[0])) { _ = OpenArchive(paths[0], false); return; }
+            var dlg = new CompressDialog(paths) { Owner = this };
             if (dlg.ShowDialog() == true) _ = DoCompress(dlg.Sources, dlg.ArchivePath, dlg.Options);
         }
 

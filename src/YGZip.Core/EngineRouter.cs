@@ -22,12 +22,14 @@ namespace YGZip.Core
         private readonly CodecEngine _codec = new CodecEngine();
         private readonly MinBitEngine? _minbit = MinBitEngine.Available ? new MinBitEngine() : null;
         private readonly Lazy<IArchiveEngine?> _sevenZip;
+        private readonly Lazy<string[]> _compressFormats;
+        private readonly Lazy<string[]> _extractFormats;
 
         public string Name => "YGZip 自动";
 
-        public IReadOnlyCollection<string> CompressFormats { get; }
+        public IReadOnlyCollection<string> CompressFormats => _compressFormats.Value;
 
-        public IReadOnlyCollection<string> ExtractFormats { get; }
+        public IReadOnlyCollection<string> ExtractFormats => _extractFormats.Value;
 
         public EngineRouter(string? sevenZipPath = null)
         {
@@ -37,32 +39,31 @@ namespace YGZip.Core
                 catch (FileNotFoundException) { return null; }
             });
 
-            var compress = new HashSet<string>(_managed.CompressFormats, StringComparer.OrdinalIgnoreCase);
-            var extract = new HashSet<string>(_managed.ExtractFormats, StringComparer.OrdinalIgnoreCase);
-            compress.UnionWith(_codec.CompressFormats);
-            extract.UnionWith(_codec.ExtractFormats);
+            // 能力列表延迟到第一次访问时再算：构造本身不碰磁盘/不扫 PATH，
+            // 窗口能更早显示出来。
+            _compressFormats = new Lazy<string[]>(() => BuildFormats(compress: true));
+            _extractFormats = new Lazy<string[]>(() => BuildFormats(compress: false));
+        }
+
+        private string[] BuildFormats(bool compress)
+        {
+            var set = new HashSet<string>(
+                compress ? _managed.CompressFormats : _managed.ExtractFormats, StringComparer.OrdinalIgnoreCase);
+            set.UnionWith(compress ? _codec.CompressFormats : _codec.ExtractFormats);
             if (_minbit != null)
-            {
-                compress.UnionWith(_minbit.CompressFormats);
-                extract.UnionWith(_minbit.ExtractFormats);
-            }
+                set.UnionWith(compress ? _minbit.CompressFormats : _minbit.ExtractFormats);
 
             // 内置 7z 引擎始终可用：没装 7z.exe 也能解压、列表、测试和普通压缩 .7z。
-            compress.UnionWith(_managed7z.CompressFormats);
-            extract.UnionWith(_managed7z.ExtractFormats);
+            set.UnionWith(compress ? _managed7z.CompressFormats : _managed7z.ExtractFormats);
 
             // 7z 后端的格式只在真的找到 7z.exe 时才对外声明。
             // 以前是无条件把 7z/rar/bz2/xz/wim 全塞进能力列表：界面上能选、点下去才报
             // "未找到 7z.exe"，等于 UI 在撒谎。现在能力列表按后端实际情况生成。
             var sevenZip = _sevenZip.Value;
             if (sevenZip != null)
-            {
-                compress.UnionWith(sevenZip.CompressFormats);
-                extract.UnionWith(sevenZip.ExtractFormats);
-            }
+                set.UnionWith(compress ? sevenZip.CompressFormats : sevenZip.ExtractFormats);
 
-            CompressFormats = compress.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
-            ExtractFormats = extract.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
+            return set.OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToArray();
         }
 
         /// <summary>当前 7z 后端是否可用。</summary>
@@ -206,9 +207,40 @@ namespace YGZip.Core
             Task.Run(() => PickByPath(archivePath).TestAsync(archivePath, password, progress, cancellationToken), cancellationToken);
 
         public Task CompressAsync(IReadOnlyList<string> sources, string archivePath, CompressOptions options,
-            IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default)
+            IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default) =>
+            Task.Run(() => CompressCoreAsync(sources, archivePath, options, progress, cancellationToken),
+                CancellationToken.None);
+
+        private async Task CompressCoreAsync(IReadOnlyList<string> sources, string archivePath, CompressOptions options,
+            IProgress<ProgressInfo>? progress, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (sources == null || sources.Count == 0)
+                throw new ArchiveException("至少需要一个要压缩的源文件或文件夹。", 2, string.Empty);
+            if (string.IsNullOrWhiteSpace(archivePath))
+                throw new ArchiveException("没有指定压缩包保存路径。", 2, string.Empty);
+
+            // 去重 + 存在性检查：拖拽/多选可能带进来重复路径；不存在的源要让用户看到明确的话。
+            var clean = new List<string>();
+            foreach (var s in sources)
+            {
+                var p = (s ?? string.Empty).Trim().Trim('"').TrimEnd('*');
+                if (p.Length == 0) continue;
+                string full;
+                try { full = Path.GetFullPath(p); } catch { throw new ArchiveException("源路径不合法：" + s, 2, s ?? string.Empty); }
+                if (!File.Exists(full) && !Directory.Exists(full))
+                    throw new ArchiveException("源文件或文件夹不存在：" + full, 2, full);
+                if (!clean.Contains(full, StringComparer.OrdinalIgnoreCase)) clean.Add(full);
+            }
+            if (clean.Count == 0)
+                throw new ArchiveException("没有找到可压缩的文件或文件夹。", 2, string.Empty);
+
             var format = (options.Format ?? ArchiveService.GuessFormat(archivePath)).Trim().TrimStart('.').ToLowerInvariant();
+            options.Format = format;
+
+            if (!CompressFormats.Contains(format, StringComparer.OrdinalIgnoreCase))
+                throw new ArchiveException(
+                    $"当前环境不能压缩为 {format} 格式。可用格式：{string.Join(" / ", CompressFormats)}。", 2, string.Empty);
 
             // 加密是路由层面的决策，不能交给内置引擎 —— 它压根没有加密实现，
             // 以前设了口令照样给一个明文包，用户以为加了密，其实是裸的。
@@ -221,8 +253,13 @@ namespace YGZip.Core
                             "加密 zip 需要 7-Zip 后端（内置引擎只会明文 Deflate）。" +
                             "请把 7z.exe 放到程序目录或设置 YGZIP_7Z；不需要加密时请留空口令。",
                             3, string.Empty);
-                    // zip AES 由 7z 做，而 7z 的 zip 实现只接受 ASCII 口令（它自己会给出明确报错）
-                    return _sevenZip.Value!.CompressAsync(sources, archivePath, options, progress, cancellationToken);
+                    // zip AES 由 7z 做（走下面的临时文件 + 原子换名流程），
+                    // 7z 的 zip 实现只接受 ASCII 口令（它自己会给出明确报错）。
+                    var zipEngine = _sevenZip.Value!;
+                    var zipTarget = Path.GetFullPath(archivePath);
+                    await CompressAtomicAsync(zipEngine, clean, zipTarget, options, progress, cancellationToken)
+                        .ConfigureAwait(false);
+                    return;
                 }
                 if (ManagedEngine.Handles(format) || CodecEngine.Handles(format) ||
                     (MinBitEngine.Handles(format)))
@@ -241,8 +278,117 @@ namespace YGZip.Core
                     3, string.Empty);
             }
 
-            return Task.Run(() => Pick(format).CompressAsync(sources, archivePath, options, progress, cancellationToken),
-                cancellationToken);
+            string target;
+            try { target = Path.GetFullPath(archivePath); }
+            catch (Exception ex) { throw new ArchiveException("保存路径不合法：" + archivePath, 2, ex.Message); }
+            if (Directory.Exists(target))
+                throw new ArchiveException("目标路径是一个文件夹，不能当压缩包保存：" + target, 2, target);
+            foreach (var s in clean)
+                if (File.Exists(s) && string.Equals(s, target, StringComparison.OrdinalIgnoreCase))
+                    throw new ArchiveException(
+                        $"不能把压缩包保存成源文件本身：{Path.GetFileName(target)}。请换一个文件名。", 2, target);
+
+            var engine = Pick(format);
+
+            // 追加模式（CLI 的 7z 风格 a / shell-add-to）保留原来的行为，直接写进已有包。
+            if (options.AppendToExisting)
+            {
+                await AwaitEngine(engine, clean, target, options, progress, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            await CompressAtomicAsync(engine, clean, target, options, progress, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// 原子写入：引擎先写同目录临时文件，全部成功了才换名成正式文件。
+        /// 失败/取消/磁盘满/目标被占用都不会毁掉原来的压缩包；
+        /// 也不会出现 7z a 往旧包里混条目（以前目标已存在时会越压越大、内容越压越乱）。
+        /// </summary>
+        private static async Task CompressAtomicAsync(IArchiveEngine engine, IReadOnlyList<string> sources, string target,
+            CompressOptions options, IProgress<ProgressInfo>? progress, CancellationToken cancellationToken)
+        {
+            if (Directory.Exists(target))
+                throw new ArchiveException("目标路径是一个文件夹，不能当压缩包保存：" + target, 2, target);
+            foreach (var s in sources)
+                if (string.Equals(s, target, StringComparison.OrdinalIgnoreCase))
+                    throw new ArchiveException(
+                        $"不能把压缩包保存成源文件本身：{Path.GetFileName(target)}。请换一个文件名。", 2, target);
+
+            var dir = Path.GetDirectoryName(target);
+            if (string.IsNullOrEmpty(dir)) dir = Environment.CurrentDirectory;
+            Directory.CreateDirectory(dir);
+            var stamp = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var temp = Path.Combine(dir, "." + Path.GetFileName(target) + "." + stamp + ".ygztmp");
+            var hasVolumes = options.VolumeSizeBytes > 0;
+
+            try
+            {
+                await AwaitEngine(engine, sources, temp, options, progress, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (hasVolumes)
+                {
+                    var parts = SafeGetFiles(dir, Path.GetFileName(temp) + ".*")
+                        .Where(f => System.Text.RegularExpressions.Regex.IsMatch(f, @"\.\d{3}$"))
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList();
+                    if (parts.Count == 0)
+                        throw new ArchiveException("分卷压缩没有产出任何分卷文件。", 2, string.Empty);
+
+                    // 清掉旧版多出来的分卷（上次 5 卷这次 3 卷时，旧的第 4、5 卷不能留着）
+                    foreach (var old in SafeGetFiles(dir, Path.GetFileName(target) + ".*")
+                                 .Where(f => System.Text.RegularExpressions.Regex.IsMatch(f, @"\.\d{3}$")))
+                    {
+                        try { File.Delete(old); } catch { }
+                    }
+                    foreach (var part in parts)
+                    {
+                        var suffix = part.Substring(temp.Length); // 形如 .001
+                        File.Move(part, target + suffix, true);
+                    }
+                }
+                else
+                {
+                    if (!File.Exists(temp))
+                        throw new ArchiveException("压缩引擎没有生成压缩包文件。", 2, string.Empty);
+                    File.Move(temp, target, true);
+                }
+            }
+            catch (IOException ex)
+            {
+                throw new ArchiveException(
+                    ex.Message.Contains("being used by another process", StringComparison.OrdinalIgnoreCase)
+                        ? $"有文件正被其他程序占用，无法读取。{ex.Message}"
+                        : $"无法写入目标压缩包：{Path.GetFileName(target)}（可能正被其他程序占用，或磁盘空间不足）。{ex.Message}",
+                    2, ex.ToString());
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                throw new ArchiveException(
+                    $"没有权限写入目标位置：{target}。{ex.Message}", 2, ex.ToString());
+            }
+            finally
+            {
+                // 成功时临时文件已经被 Move 走了；失败/取消时把残余清掉。
+                TryDelete(temp);
+                foreach (var leftover in SafeGetFiles(dir, Path.GetFileName(temp) + ".*"))
+                    TryDelete(leftover);
+            }
+        }
+
+        private static Task AwaitEngine(IArchiveEngine engine, IReadOnlyList<string> sources, string target,
+            CompressOptions options, IProgress<ProgressInfo>? progress, CancellationToken ct) =>
+            engine.CompressAsync(sources, target, options, progress, ct);
+
+        private static string[] SafeGetFiles(string dir, string pattern)
+        {
+            try { return Directory.GetFiles(dir, pattern); } catch { return Array.Empty<string>(); }
+        }
+
+        private static void TryDelete(string path)
+        {
+            try { if (!string.IsNullOrEmpty(path) && File.Exists(path)) File.Delete(path); } catch { }
         }
 
         public Task ExtractAsync(string archivePath, ExtractOptions options,

@@ -20,7 +20,7 @@ src/
   YGZip.Cli/     命令行 ygz
   YGZip.Pro/     专业版界面（WPF）
   YGZip.Std/     标准版界面（WPF）
-  YGZip.Lite/    轻量版界面（WPF）
+  YGZip.Lite/    轻量版界面（WinForms）
   YGZip.Shell/   右键菜单后端 ygzsh
   YGZip.Setup/   安装器（载荷以 embedded resource 打包）
 docs/            设计文档：需求、API 契约、品牌与视觉规范、右键集成、缺陷记录
