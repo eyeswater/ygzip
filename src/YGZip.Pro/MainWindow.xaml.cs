@@ -150,7 +150,27 @@ namespace YGZip.Pro
             }
             var a = _args.Where(x => !x.StartsWith("-", StringComparison.Ordinal)).ToArray();
             if (a.Length > 0) _ = OpenArchive(a[0], _args.Any(x => x.Equals("--extract", StringComparison.OrdinalIgnoreCase)));
+            // 第一次打开（且不是从资源管理器拖文件进来）时给一页三步引导；关掉后不再打扰。
+            else if (!s.GuideDismissed) ShowGuide();
         }
+
+        private void ShowGuide()
+        {
+            GuideNeverShow.IsChecked = true;
+            GuideOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void GuideClose_Click(object sender, RoutedEventArgs e)
+        {
+            if (GuideNeverShow.IsChecked == true)
+            {
+                App.Settings.GuideDismissed = true;
+                App.Settings.Save();
+            }
+            GuideOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void GuideOpen_Click(object sender, RoutedEventArgs e) => ShowGuide();
 
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {

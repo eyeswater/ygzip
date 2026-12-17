@@ -639,8 +639,78 @@
                         </Border>
                         <TextBlock Text="开源、不依赖外部程序的无损压缩工具" Style="{StaticResource TextCaption}"
                                    HorizontalAlignment="Center" Margin="0,16,0,0"/>
+                        <Button Style="{StaticResource GhostButton}" Content="再看一遍使用引导"
+                                HorizontalAlignment="Center" Margin="0,14,0,0" Click="GuideOpen_Click"/>
                     </StackPanel>
                 </Grid>
+            </Grid>
+
+            <!-- ═══════════════ 首次启动引导（覆盖层） ═══════════════ -->
+            <Grid x:Name="GuideOverlay" Grid.RowSpan="2" Background="#8C000000" Visibility="Collapsed">
+                <Border Width="520" CornerRadius="12" Padding="26,22"
+                        Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                        HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel>
+                        <TextBlock Text="第一次用 YGZip？三步就会" FontSize="18" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Text}"/>
+                        <TextBlock Text="压缩和解压是两个入口，拖文件进来也能做；设置可以先不管，默认就好。" Style="{StaticResource TextSecondary}"
+                                   TextWrapping="Wrap" Margin="0,6,0,0"/>
+
+                        <Grid Margin="0,18,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="28"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+
+                            <Border Grid.Row="0" Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Background="{DynamicResource PrimarySubtle}">
+                                <TextBlock Text="1" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Primary}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,-1,0,14">
+                                <TextBlock Text="要解压：点「解压压缩包」选一个压缩包（或把它拖进窗口），再选个地方放。" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Text}"/>
+                                <TextBlock Text="压缩包里的文件不用先解出来，直接就能看。" Style="{StaticResource TextCaption}" Margin="0,3,0,0"/>
+                            </StackPanel>
+
+                            <Border Grid.Row="1" Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Background="{DynamicResource PrimarySubtle}">
+                                <TextBlock Text="2" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Primary}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Row="1" Grid.Column="1" Margin="0,-1,0,14">
+                                <TextBlock Text="要压缩：点「新建压缩包」选文件或文件夹，下一步选保存位置起个名，点开始。" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Text}"/>
+                                <TextBlock Text="文件、文件夹都可以一次加好几个。" Style="{StaticResource TextCaption}" Margin="0,3,0,0"/>
+                            </StackPanel>
+
+                            <Border Grid.Row="2" Width="22" Height="22" CornerRadius="11" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                    Background="{DynamicResource PrimarySubtle}">
+                                <TextBlock Text="3" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Primary}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <StackPanel Grid.Row="2" Grid.Column="1" Margin="0,-1,0,0">
+                                <TextBlock Text="看进度：左侧「任务」里一行一个任务，各有各的进度条，做完还能一键打开。" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource Text}"/>
+                                <TextBlock Text="中途关掉窗口会先取消正在跑的任务，不会留下半截文件。" Style="{StaticResource TextCaption}" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Height="1" Background="{DynamicResource Hairline}" Margin="0,18,0,12"/>
+
+                        <Grid>
+                            <CheckBox x:Name="GuideNeverShow" Content="下次打开不再显示" IsChecked="True"
+                                      VerticalAlignment="Center"/>
+                            <Button Style="{StaticResource PrimaryButton}" Content="知道了，开始使用" HorizontalAlignment="Right"
+                                    MinWidth="132" Click="GuideClose_Click"/>
+                        </Grid>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Grid>
     </Border>

@@ -286,6 +286,14 @@ public sealed class Installer
         try
         {
             progress.Report(new InstallProgress(0, "正在准备…", 0, 1, "准备"));
+            try
+            {
+                var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                var pr = new System.Security.Principal.WindowsPrincipal(id);
+                File.AppendAllText(Path.Combine(Path.GetTempPath(), "ygzip-setup-error.log"),
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] BEGIN user={id.Name} admin={pr.IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator)} dir={dir} temp={Path.GetTempPath()}\r\n");
+            }
+            catch { }
             Directory.CreateDirectory(dir);
 
             // ── 1. 解包 ────────────────────────────────────────────
@@ -377,7 +385,10 @@ public sealed class Installer
                 }
 
                 foreach (var file in Directory.GetFiles(stage))
-                    File.Move(file, Path.Combine(dir, Path.GetFileName(file)), overwrite: true);
+                {
+                    try { File.Move(file, Path.Combine(dir, Path.GetFileName(file)), overwrite: true); }
+                    catch (Exception ex) { throw new IOException($"移动 {Path.GetFileName(file)} → {dir} 失败 (HRESULT=0x{ex.HResult:X8})：{ex.Message}", ex); }
+                }
             }
             finally
             {
@@ -444,7 +455,19 @@ public sealed class Installer
         }
         catch (Exception ex)
         {
-            return new InstallResult(false, "安装失败：" + ex.Message, dir, warnings);
+            // 失败时把完整异常写进 %TEMP%\ygzip-setup-error.log，方便排查
+            // （只给用户看一句短消息，堆栈自己留底）。
+            string logPath = "";
+            try
+            {
+                logPath = Path.Combine(Path.GetTempPath(), "ygzip-setup-error.log");
+                File.AppendAllText(logPath,
+                    $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] InstallDir={dir}\r\n{ex}\r\n\r\n");
+            }
+            catch { /* 写日志失败不影响错误提示 */ }
+            var msg = "安装失败：" + ex.Message;
+            if (logPath != "") msg += "\n\n详细信息已写入：" + logPath;
+            return new InstallResult(false, msg, dir, warnings);
         }
     }
 

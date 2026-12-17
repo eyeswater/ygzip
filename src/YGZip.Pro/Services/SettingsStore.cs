@@ -11,6 +11,9 @@ namespace YGZip.Pro
         public string Theme { get; set; } = "浅色";
         public string DefaultFormat { get; set; } = "zip";  // 默认用内置引擎能压的格式，首启不依赖 7-Zip
         public bool RememberWindow { get; set; } = true;
+
+        /// <summary>首次启动的三步引导看过（勾了「不再显示」）以后不再自动弹出。</summary>
+        public bool GuideDismissed { get; set; }
         public double Left { get; set; } = double.NaN;
         public double Top { get; set; } = double.NaN;
         public double Width { get; set; } = 1100;

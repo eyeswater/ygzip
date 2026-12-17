@@ -142,6 +142,17 @@ namespace YGZip.Core
         public Task<ArchiveInfo> ListAsync(string archivePath, string? password = null,
             CancellationToken cancellationToken = default)
         {
+            try { return ListAsyncCore(archivePath, password, cancellationToken); }
+            catch (Exception ex) when (IsFriendlyError(ex))
+            {
+                throw new ArchiveException(
+                    FriendlyMessage(ex, ArchiveService.GuessFormat(archivePath).ToLowerInvariant()), 2, ex.Message);
+            }
+        }
+
+        private Task<ArchiveInfo> ListAsyncCore(string archivePath, string? password,
+            CancellationToken cancellationToken)
+        {
             cancellationToken.ThrowIfCancellationRequested();
             if (!File.Exists(archivePath)) throw new FileNotFoundException("压缩包不存在", archivePath);
 
@@ -208,6 +219,9 @@ namespace YGZip.Core
             }
 
             var singleName = Path.GetFileNameWithoutExtension(archivePath);
+            // 以前不校验 gzip 文件头：随便什么 400 字节的垃圾改个 .gz 扩展名，
+            // 列表都会把尾部 4 字节当原始长度，显示成 "1.75 GB"。
+            if (format is "gz" or "gzip") RequireGzipHeader(archivePath);
             // gzip 尾部 4 字节是 ISIZE（原长 mod 2^32），小于 4GB 时是准的。
             // 以前一律填 -1，界面上就显示成 "-1 B"。
             var isize = format is "gz" or "gzip" ? GzipIsize(archivePath) : -1;
@@ -236,11 +250,12 @@ namespace YGZip.Core
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var errors = new List<string>();
+            var testFormat = ArchiveService.GuessFormat(archivePath).ToLowerInvariant();
             bool ok;
             try
             {
                 if (!File.Exists(archivePath)) throw new FileNotFoundException("压缩包不存在", archivePath);
-                var format = ArchiveService.GuessFormat(archivePath).ToLowerInvariant();
+                var format = testFormat;
                 var buffer = new byte[81920];
 
                 if (format == "zip")
@@ -307,7 +322,7 @@ namespace YGZip.Core
             }
             catch (Exception ex)
             {
-                errors.Add(ex.Message);
+                errors.Add(IsFriendlyError(ex) ? FriendlyMessage(ex, testFormat) : ex.Message);
                 ok = false;
             }
             sw.Stop();
@@ -528,6 +543,17 @@ namespace YGZip.Core
 
         public Task ExtractAsync(string archivePath, ExtractOptions options,
             IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default)
+        {
+            try { return ExtractAsyncCore(archivePath, options, progress, cancellationToken); }
+            catch (Exception ex) when (IsFriendlyError(ex))
+            {
+                throw new ArchiveException(
+                    FriendlyMessage(ex, ArchiveService.GuessFormat(archivePath).ToLowerInvariant()), 2, ex.Message);
+            }
+        }
+
+        private Task ExtractAsyncCore(string archivePath, ExtractOptions options,
+            IProgress<ProgressInfo>? progress, CancellationToken cancellationToken)
         {
             if (!File.Exists(archivePath)) throw new FileNotFoundException("压缩包不存在", archivePath);
             var format = ArchiveService.GuessFormat(archivePath).ToLowerInvariant();
@@ -1032,6 +1058,37 @@ namespace YGZip.Core
 
         /// <summary>条目名统一成正斜杠：zip 规范要求，tar 也按惯例这么写。</summary>
         internal static string NormalizeName(string name) => (name ?? string.Empty).Replace('\\', '/');
+
+        private static bool IsFriendlyError(Exception ex) =>
+            ex is InvalidDataException or NotSupportedException or EndOfStreamException;
+
+        /// <summary>
+        /// 把 .NET 类库抛出的英文异常（如 "End of Central Directory record could not be found."、
+        /// "The archive entry was compressed using an unsupported compression method."）翻成中文。
+        /// 自己 throw 的中文消息（含汉字）原样返回。
+        /// </summary>
+        internal static string FriendlyMessage(Exception ex, string format)
+        {
+            var msg = (ex.Message ?? string.Empty).Trim();
+            foreach (var ch in msg)
+                if (ch >= 0x4E00 && ch <= 0x9FFF) return msg;
+            return ex switch
+            {
+                NotSupportedException => $"暂不支持这种 {format} 压缩包的压缩方式（可能用了加密或不常见的算法）。",
+                _ => $"不是有效的 {format} 压缩包：文件已损坏，或格式与扩展名不符。"
+            };
+        }
+
+        /// <summary>gzip 文件必须以 1F 8B 开头，否则后面读到的 ISIZE/CRC 都是垃圾数据。</summary>
+        private static void RequireGzipHeader(string path)
+        {
+            using var fs = File.OpenRead(path);
+            if (fs.Length < 18)
+                throw new InvalidDataException("不是有效的 gz 压缩包：文件太短，缺少 gzip 文件头。");
+            Span<byte> head = stackalloc byte[2];
+            if (fs.Read(head) < 2 || head[0] != 0x1F || head[1] != 0x8B)
+                throw new InvalidDataException("不是有效的 gz 压缩包：缺少 gzip 文件头（可能是别的格式改了扩展名）。");
+        }
 
         private static long GzipIsize(string path)
         {

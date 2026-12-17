@@ -300,10 +300,31 @@ namespace YGZip.Core
 
             if (result.ExitCode != 0)
             {
+                var combined = result.StdOut + result.StdErr;
+
+                // 加密包没给口令时，7z 会在标准输入上等口令（我们的 stdin 是关的），
+                // 直接以 255 退出并且只打一行横幅。以前会显示成
+                // "解压失败（退出码 255）：7-Zip 26.02 (x64) : Copyright ..."，用户完全看不懂。
+                if (string.IsNullOrEmpty(options.Password) &&
+                    (result.ExitCode == 255 || combined.IndexOf("Enter password", StringComparison.OrdinalIgnoreCase) >= 0))
+                {
+                    bool encrypted = false;
+                    try
+                    {
+                        var info = await ListAsync(archivePath, null, cancellationToken).ConfigureAwait(false);
+                        encrypted = info.HasPassword;
+                    }
+                    catch { /* 连列表都读不出就按一般失败处理 */ }
+                    if (encrypted)
+                        throw new ArchiveException("这个压缩包有密码保护，请填写口令后再解压。", 2, combined);
+                    if (result.ExitCode == 255)
+                        throw new ArchiveException("解压失败（7z 退出码 255）：压缩包可能需要口令，或解压过程被中断。", 2, combined);
+                }
+
                 var prefix = result.ExitCode == 1 ? "解压未完成（有文件未能写出，退出码 1）" : $"解压失败（退出码 {result.ExitCode}）";
                 throw new ArchiveException(
-                    $"{prefix}：{FailureSummary(result.StdOut + result.StdErr)}",
-                    result.ExitCode == 1 ? 1 : result.ExitCode, result.StdOut + result.StdErr);
+                    $"{prefix}：{FailureSummary(combined)}",
+                    result.ExitCode == 1 ? 1 : result.ExitCode, combined);
             }
         }
 
@@ -506,6 +527,12 @@ namespace YGZip.Core
         private static string FailureSummary(string output)
         {
             if (string.IsNullOrWhiteSpace(output)) return "(无输出)";
+            if (output.IndexOf("Wrong password", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "口令不正确（请检查大小写或输入法）";
+            if (output.IndexOf("Is not archive", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                output.IndexOf("Cannot open the file as", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                output.IndexOf("Can not open the file as", StringComparison.OrdinalIgnoreCase) >= 0)
+                return "不是有效的压缩包（文件已损坏，或格式与扩展名不符）";
             var lines = output.Split('\n').Select(l => l.Trim())
                 .Where(l => l.Length > 0 && !IsProgressLine(l)).ToList();
             var hit = lines.Where(l =>
@@ -525,10 +552,31 @@ namespace YGZip.Core
         private static string FirstErrorLine(string output)
         {
             if (string.IsNullOrWhiteSpace(output)) return "(无输出)";
-            var line = output.Split('\n')
-                .Select(l => l.Trim())
-                .FirstOrDefault(l => l.Length > 0 && l.StartsWith("ERROR", StringComparison.Ordinal) == false && l.Contains(':', StringComparison.Ordinal) && l.Length < 400)
-                ?? output.Split('\n').FirstOrDefault(l => l.Trim().Length > 0);
+            var lines = output.Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0).ToList();
+
+            // 7z 的"这不是个压缩包 / 口令不对"输出：翻成中文，别把整段英文丢给用户。
+            if (lines.Any(l => l.Contains("Is not archive", StringComparison.OrdinalIgnoreCase) ||
+                               l.Contains("Cannot open the file as", StringComparison.OrdinalIgnoreCase) ||
+                               l.Contains("Can not open the file as", StringComparison.OrdinalIgnoreCase)))
+                return "不是有效的压缩包（文件已损坏，或格式与扩展名不符）";
+            if (lines.Any(l => l.Contains("Wrong password", StringComparison.OrdinalIgnoreCase)))
+                return "口令不正确（或压缩包已损坏）";
+
+            // 以前过滤条件只看"含冒号且不太长"，结果把横幅行
+            // "7-Zip 26.02 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-06-25" 当成错误摘要返回。
+            static bool IsNoise(string l) =>
+                l.StartsWith("7-Zip ", StringComparison.Ordinal) ||
+                l.StartsWith("Scanning the drive", StringComparison.Ordinal) ||
+                l.StartsWith("Listing archive", StringComparison.Ordinal) ||
+                l.StartsWith("Extracting archive", StringComparison.Ordinal) ||
+                l.StartsWith("Testing archive", StringComparison.Ordinal) ||
+                l.StartsWith("--", StringComparison.Ordinal) ||
+                l == "ERRORS:";
+
+            var err = lines.FirstOrDefault(l => !IsNoise(l) && l.StartsWith("ERROR", StringComparison.OrdinalIgnoreCase));
+            if (err != null) return err.Length > 200 ? err.Substring(0, 200) + "…" : err;
+
+            var line = lines.FirstOrDefault(l => !IsNoise(l) && l.Contains(':') && l.Length < 400) ?? lines[0];
             return (line ?? "(无输出)").Trim();
         }
 
