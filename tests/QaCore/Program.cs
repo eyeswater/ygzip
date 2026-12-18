@@ -38,6 +38,7 @@ internal static class Program
         await CaseZipCrcOnTest();
         await CaseZipCrcOnExtract();
         await CaseTarChecksum();
+        await CaseExtractConflictDetection();
 
         Console.WriteLine();
         Console.WriteLine(_fail == 0
@@ -482,7 +483,8 @@ internal static class Program
 
             var listFailed = false;
             try { await Engine.ListAsync(tar); }
-            catch (InvalidDataException) { listFailed = true; }
+            // 1.3.0 起校验错误统一包成 ArchiveException（信息里点名 tar 头校验和），这里两种都认。
+            catch (Exception ex) when (ex is InvalidDataException or ArchiveException) { listFailed = true; }
             Check(listFailed, "列表时也拒绝损坏的 tar");
         }
         catch (Exception ex)
@@ -492,6 +494,71 @@ internal static class Program
     }
 
     // ────────────────────────────── 工具 ──────────────────────────────
+
+    /// <summary>1.3.1：解压前检测同名冲突（目标目录里已有同名文件/文件夹）。</summary>
+    private static async Task CaseExtractConflictDetection()
+    {
+        try
+        {
+            var src = Path.Combine(_root, "conflict-src");
+            Directory.CreateDirectory(Path.Combine(src, "sub"));
+            await File.WriteAllTextAsync(Path.Combine(src, "a.txt"), "new-a");
+            await File.WriteAllTextAsync(Path.Combine(src, "b.txt"), "new-b");
+            await File.WriteAllTextAsync(Path.Combine(src, "sub", "c.txt"), "new-c");
+
+            var zip = Path.Combine(_root, "conflict-src.zip");
+            await Engine.CompressAsync(new[] { src }, zip, ArchiveService.DefaultsFor("zip"));
+
+            // 目标目录不存在 → 没冲突
+            var none = await ArchiveService.FindExtractConflictsAsync(Engine, zip, Path.Combine(_root, "conflict-dest-none"));
+            Check(none.Count == 0, "目标目录不存在时无冲突");
+
+            // 空目录 → 没冲突
+            var emptyDest = Path.Combine(_root, "conflict-dest-empty");
+            Directory.CreateDirectory(emptyDest);
+            var empty = await ArchiveService.FindExtractConflictsAsync(Engine, zip, emptyDest);
+            Check(empty.Count == 0, "目标目录为空时无冲突");
+
+            // 压缩单个目录时，包内条目的根是目录名（conflict-src/...）。
+            // 放一个同名文件 conflict-src\a.txt 和一个无关文件 → 只报它
+            var dest = Path.Combine(_root, "conflict-dest");
+            Directory.CreateDirectory(Path.Combine(dest, "conflict-src"));
+            await File.WriteAllTextAsync(Path.Combine(dest, "conflict-src", "a.txt"), "old-a");
+            await File.WriteAllTextAsync(Path.Combine(dest, "unrelated.txt"), "x");
+            var one = await ArchiveService.FindExtractConflictsAsync(Engine, zip, dest);
+            Check(one.Count == 1 && one[0].EndsWith("a.txt", StringComparison.OrdinalIgnoreCase) && !one[0].Contains("unrelated"),
+                "只报出同名文件 a.txt：" + string.Join(", ", one));
+
+            // 再放 conflict-src\sub\c.txt → 报 2 个
+            Directory.CreateDirectory(Path.Combine(dest, "conflict-src", "sub"));
+            await File.WriteAllTextAsync(Path.Combine(dest, "conflict-src", "sub", "c.txt"), "old-c");
+            var two = await ArchiveService.FindExtractConflictsAsync(Engine, zip, dest);
+            Check(two.Count == 2, "同名子目录文件也检出：" + string.Join(", ", two));
+
+            // 用「保留两者」策略解压：旧文件不能被动，新文件另起名字存在
+            var opt = ArchiveService.DefaultsForExtract(zip, dest);
+            opt.Overwrite = OverwriteMode.Rename;
+            await Engine.ExtractAsync(zip, opt);
+            var outDir = Path.Combine(dest, "conflict-src");
+            Check(await File.ReadAllTextAsync(Path.Combine(outDir, "a.txt")) == "old-a", "保留两者：旧 a.txt 内容未被覆盖");
+            var renamed = Directory.GetFiles(outDir, "a*.txt").Length;
+            Check(renamed >= 2, "保留两者：新解出的 a.txt 自动改名另存（a*.txt 共 " + renamed + " 个）");
+
+            // 单文件容器 gz：解出来是去掉后缀的 conflict-gz
+            var gz = Path.Combine(_root, "conflict-gz.gz");
+            await Engine.CompressAsync(new[] { Path.Combine(src, "a.txt") }, gz, ArchiveService.DefaultsFor("gz"));
+            var gzDest = Path.Combine(_root, "conflict-dest-gz");
+            Directory.CreateDirectory(gzDest);
+            await File.WriteAllTextAsync(Path.Combine(gzDest, "conflict-gz"), "old");
+            var gzConflicts = await ArchiveService.FindExtractConflictsAsync(Engine, gz, gzDest);
+            Check(gzConflicts.Count == 1 && gzConflicts[0].Equals("conflict-gz", StringComparison.OrdinalIgnoreCase),
+                "单文件容器 .gz 按去后缀名判冲突：" + string.Join(", ", gzConflicts));
+        }
+        catch (Exception ex)
+        {
+            Check(false, "异常: " + ex.GetType().Name + ": " + ex.Message);
+        }
+    }
 
     private static async Task<(string Zip, byte[] Marker)> MakeStoredZipWithMarker()
     {

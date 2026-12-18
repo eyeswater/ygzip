@@ -1,0 +1,54 @@
+<Window x:Class="YGZip.Pro.ConflictDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="检测到同名文件" Width="560" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner" Background="{DynamicResource Canvas}"
+        FontSize="13" ResizeMode="NoResize" ShowInTaskbar="False"
+        AutomationProperties.Name="同名文件冲突对话框">
+    <DockPanel Margin="20">
+
+        <!-- 底部按钮：从左到右 取消 → 跳过 → 保留两者（默认，安全）→ 覆盖（主按钮） -->
+        <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+            <Button Style="{StaticResource SecondaryButton}" Content="取消" Click="Cancel_Click"
+                    IsCancel="True" Height="34" MinWidth="72" Margin="0,0,8,0"
+                    AutomationProperties.Name="取消解压"/>
+            <Button Style="{StaticResource SecondaryButton}" Content="跳过同名" Click="Skip_Click"
+                    Height="34" MinWidth="88" Margin="0,0,8,0"
+                    ToolTip="同名的条目不处理，其余内容照常解压"
+                    AutomationProperties.Name="跳过同名"/>
+            <Button Style="{StaticResource SecondaryButton}" Content="保留两者，新文件改名" Click="Rename_Click"
+                    Height="34" Margin="0,0,8,0" IsDefault="True"
+                    ToolTip="旧文件原样保留，新解出来的同名文件自动加 (1)、(2) 后缀"
+                    AutomationProperties.Name="保留两者并重命名新文件"/>
+            <Button Style="{StaticResource PrimaryButton}" Content="覆盖旧文件" Click="Overwrite_Click"
+                    Height="34" MinWidth="96"
+                    ToolTip="用压缩包里的文件替换掉已有的同名文件"
+                    AutomationProperties.Name="覆盖旧文件"/>
+        </StackPanel>
+
+        <!-- 顶部说明 -->
+        <StackPanel DockPanel.Dock="Top">
+            <TextBlock x:Name="Heading" Text="检测到同名文件" Style="{StaticResource TextTitle}"
+                       AutomationProperties.AutomationId="ConflictHeading"/>
+            <TextBlock x:Name="Detail" Style="{StaticResource TextSecondary}" TextWrapping="Wrap" Margin="0,6,0,0"
+                       AutomationProperties.AutomationId="ConflictDetail"/>
+        </StackPanel>
+
+        <!-- 同名条目列表 -->
+        <Border Style="{StaticResource Card}" Padding="0,6" Margin="0,12,0,0">
+            <StackPanel>
+                <ListView x:Name="ConflictsList" Style="{StaticResource CleanList}" MaxHeight="196"
+                          BorderThickness="0" Background="Transparent"
+                          AutomationProperties.AutomationId="ConflictList">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Text="{Binding}" Margin="10,0" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding}"/>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="MoreText" Style="{StaticResource TextCaption}" Margin="10,6,10,4" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+    </DockPanel>
+</Window>

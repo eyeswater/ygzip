@@ -149,9 +149,57 @@ namespace YGZip.Pro
                 if (Left < SystemParameters.VirtualScreenLeft || Top < SystemParameters.VirtualScreenTop) { Left = 100; Top = 80; }
             }
             var a = _args.Where(x => !x.StartsWith("-", StringComparison.Ordinal)).ToArray();
-            if (a.Length > 0) _ = OpenArchive(a[0], _args.Any(x => x.Equals("--extract", StringComparison.OrdinalIgnoreCase)));
+            if (a.Length > 0)
+            {
+                // 资源管理器右键「解压到当前目录 / 解压到同名文件夹」：直接进解压，不弹选目录的框。
+                if (_args.Any(x => x.Equals("--shell-extract-here", StringComparison.OrdinalIgnoreCase)))
+                    _ = ShellExtractAsync(a[0], toSameNameFolder: false);
+                else if (_args.Any(x => x.Equals("--shell-extract-to-folder", StringComparison.OrdinalIgnoreCase)))
+                    _ = ShellExtractAsync(a[0], toSameNameFolder: true);
+                else
+                    _ = OpenArchive(a[0], _args.Any(x => x.Equals("--extract", StringComparison.OrdinalIgnoreCase)));
+            }
             // 第一次打开（且不是从资源管理器拖文件进来）时给一页三步引导；关掉后不再打扰。
             else if (!s.GuideDismissed) ShowGuide();
+        }
+
+        /// <summary>
+        /// 右键菜单进来的解压：目标目录已经定好（压缩包所在目录 / 同名文件夹），
+        /// 撞名就先弹窗问清楚，再起任务。不再走控制台小工具——那条路会闪一个黑框然后什么都不说。
+        /// </summary>
+        private async Task ShellExtractAsync(string path, bool toSameNameFolder)
+        {
+            if (!File.Exists(path))
+            {
+                MessageBox.Show(this, "文件不存在：" + path, "YGZip", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+            string dest;
+            try
+            {
+                dest = toSameNameFolder
+                    ? ArchiveService.SuggestExtractDirectory(path)
+                    : (Path.GetDirectoryName(Path.GetFullPath(path)) ?? Environment.CurrentDirectory);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "无法确定解压位置：" + ex.Message, "YGZip", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+
+            TitleHint.Text = Path.GetFileName(path);
+            var overwrite = await ResolveOverwriteAsync(path, dest);
+            if (overwrite == null)
+            {
+                Status.Text = "已取消解压：" + Path.GetFileName(path);
+                return;
+            }
+
+            var opt = ArchiveService.DefaultsForExtract(path, dest);
+            opt.Overwrite = overwrite.Value;
+            var item = NewTask("解压", Path.GetFileName(path));
+            NavigateTo("Tasks");
+            _ = RunTask(item, (p, ct) => _engine.ExtractAsync(path, opt, p, ct), dest);
         }
 
         private void ShowGuide()
@@ -553,33 +601,20 @@ namespace YGZip.Pro
         }
 
         /// <summary>
-        /// 目标目录已有内容时问一句，不再静默覆盖（以前选错目录会把旧文件直接盖掉）。
-        /// 返回 null = 用户取消。
+        /// 解压前检查目标目录里有没有同名文件/文件夹；有就弹 ConflictDialog 让用户选
+        /// 覆盖 / 保留两者（新文件改名）/ 跳过同名 / 取消。返回 null = 用户取消。
+        /// 没有撞名（包括目标目录不存在、或者里面只是别的无关文件）就直接放行，不打扰。
         /// </summary>
-        private OverwriteMode? AskOverwrite(string destination, string archivePath)
+        private async Task<OverwriteMode?> ResolveOverwriteAsync(string archivePath, string destination)
         {
-            try
-            {
-                if (!Directory.Exists(destination)) return OverwriteMode.Overwrite;
-                bool any;
-                try { any = Directory.EnumerateFileSystemEntries(destination).Any(); }
-                catch { any = false; }
-                if (!any) return OverwriteMode.Overwrite;
-            }
+            IReadOnlyList<string> conflicts;
+            try { conflicts = await ArchiveService.FindExtractConflictsAsync(_engine, archivePath, destination); }
             catch { return OverwriteMode.Overwrite; }
+            if (conflicts.Count == 0) return OverwriteMode.Overwrite;
 
-            var r = MessageBox.Show(this,
-                $"目标文件夹里已经有东西了：\n{destination}\n\n" +
-                "是：覆盖同名文件（旧文件被替换）\n" +
-                "否：保留旧文件，新解出的同名文件自动改名\n" +
-                "取消：不折腾了",
-                "YGZip", MessageBoxButton.YesNoCancel, MessageBoxImage.Question);
-            return r switch
-            {
-                MessageBoxResult.Yes => OverwriteMode.Overwrite,
-                MessageBoxResult.No => OverwriteMode.Rename,
-                _ => null
-            };
+            var dlg = new ConflictDialog(Path.GetFileName(archivePath), destination, conflicts) { Owner = this };
+            dlg.ShowDialog();
+            return dlg.Result;
         }
 
         /// <summary>临时工作目录：优先放在压缩包所在目录（同盘，移动快，也不往 C 盘塞东西）。</summary>
@@ -593,17 +628,17 @@ namespace YGZip.Pro
             return dir;
         }
 
-        private void Extract_Click(object? sender, RoutedEventArgs e)
+        private async void Extract_Click(object? sender, RoutedEventArgs e)
         {
             if (_archive == null) { MessageBox.Show(this, "请先打开压缩包。", "YGZip"); return; }
             var folder = FolderPicker.Pick(this, "解压到", ArchiveService.SuggestExtractDirectory(_archive.ArchivePath));
             if (string.IsNullOrEmpty(folder)) return;
 
-            var overwrite = AskOverwrite(folder, _archive.ArchivePath);
-            if (overwrite == null) return;
-            var opt = ArchiveService.DefaultsForExtract(_archive.ArchivePath, folder);
-            opt.Overwrite = overwrite.Value;
             string path = _archive.ArchivePath;
+            var overwrite = await ResolveOverwriteAsync(path, folder);
+            if (overwrite == null) return;
+            var opt = ArchiveService.DefaultsForExtract(path, folder);
+            opt.Overwrite = overwrite.Value;
             var item = NewTask("解压", Path.GetFileName(path));
             NavigateTo("Tasks");
             _ = RunTask(item, (p, ct) => _engine.ExtractAsync(path, opt, p, ct), folder);
@@ -613,7 +648,7 @@ namespace YGZip.Pro
         /// 独立的解压入口：选包 → 选目录 → 直接开跑，不用先"打开"它浏览。
         /// 压缩和解压因此是两条互不相干的路，主页不必先加载再操作。
         /// </summary>
-        private void ExtractArchive_Click(object sender, RoutedEventArgs e)
+        private async void ExtractArchive_Click(object sender, RoutedEventArgs e)
         {
             var dlg = new OpenFileDialog
             {
@@ -625,10 +660,10 @@ namespace YGZip.Pro
 
             string dest = FolderPicker.Pick(this, "解压到", ArchiveService.SuggestExtractDirectory(dlg.FileName))
                           ?? ArchiveService.SuggestExtractDirectory(dlg.FileName);
-            var overwrite = AskOverwrite(dest, dlg.FileName);
+            string path = dlg.FileName;
+            var overwrite = await ResolveOverwriteAsync(path, dest);
             if (overwrite == null) return;
 
-            string path = dlg.FileName;
             var opt = ArchiveService.DefaultsForExtract(path, dest);
             opt.Overwrite = overwrite.Value;
             var item = NewTask("解压", Path.GetFileName(path));

@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace YGZip.Core
 {
@@ -163,6 +165,74 @@ namespace YGZip.Core
                 RestoreAttributes = true,
                 KeepDirectoryStructure = true
             };
+
+        /// <summary>
+        /// 列出解压后会和目标目录里已有东西"撞名"的条目（压缩包内的相对路径）。
+        ///
+        /// 判定规则：
+        ///   - 文件条目：目标位置已有同名文件或同名文件夹 → 冲突；
+        ///   - 文件夹条目：目标位置是一个同名"文件"（占着文件夹的位置）→ 冲突；
+        ///     目标位置已经是文件夹不算冲突——往已有文件夹里合并是解压的常态。
+        /// 单文件容器（gz/br/deflate/rgc/mbit）解出来是"去掉后缀"的一个文件，按这个规则单独判断。
+        /// 目标目录不存在或为空时直接返回空列表；任何读取失败都当作"没冲突"，
+        /// 让解压流程自己报出更准确的错，不在这里拦路。
+        /// </summary>
+        public static async Task<IReadOnlyList<string>> FindExtractConflictsAsync(
+            IArchiveEngine engine, string archivePath, string destination,
+            string? password = null, CancellationToken cancellationToken = default)
+        {
+            var conflicts = new List<string>();
+            if (engine == null || string.IsNullOrWhiteSpace(destination) || !Directory.Exists(destination)) return conflicts;
+
+            string root;
+            try { root = Path.GetFullPath(destination); }
+            catch { return conflicts; }
+            string rootPrefix = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+            var format = GuessFormat(archivePath).ToLowerInvariant();
+            if (IsSingleFileContainer(format))
+            {
+                var name = Path.GetFileNameWithoutExtension(archivePath);
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    var target = Path.Combine(root, name);
+                    if (File.Exists(target) || Directory.Exists(target)) conflicts.Add(name);
+                }
+                return conflicts;
+            }
+
+            ArchiveInfo info;
+            try { info = await engine.ListAsync(archivePath, password, cancellationToken).ConfigureAwait(false); }
+            catch { return conflicts; }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in info.Entries)
+            {
+                var rel = (entry.Path ?? string.Empty).Replace('\\', '/').TrimStart('/');
+                if (rel.Length == 0) continue;
+                // 退出到目标目录之外的条目（../x 或盘符路径）不参与判断，交给解压环节去拒绝。
+                string target;
+                try { target = Path.GetFullPath(Path.Combine(root, rel.Replace('/', Path.DirectorySeparatorChar))); }
+                catch { continue; }
+                if (!target.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+
+                bool hit;
+                if (entry.IsDirectory)
+                {
+                    hit = File.Exists(target);
+                }
+                else
+                {
+                    // 路径末尾带分隔符的条目在不同引擎里不一定标 IsDirectory，这里再兜一层。
+                    hit = File.Exists(target) || Directory.Exists(target);
+                    if (!hit && rel.EndsWith("/", StringComparison.Ordinal)) hit = File.Exists(target);
+                }
+                if (!hit) continue;
+                var shown = rel.TrimEnd('/');
+                if (shown.Length > 0 && seen.Add(shown)) conflicts.Add(shown);
+            }
+            return conflicts;
+        }
 
         private static bool LooksLikeSevenZipHeader(string path)
         {

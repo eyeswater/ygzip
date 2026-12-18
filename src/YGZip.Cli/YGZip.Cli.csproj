@@ -24,7 +24,7 @@
     <AssemblyName>ygz</AssemblyName>
     <RootNamespace>YGZip.Cli</RootNamespace>
     <PublishReadyToRun>true</PublishReadyToRun>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <AssemblyTitle>YGZip 命令行</AssemblyTitle>
     <Description>YGZip 命令行：同时兼容 7-Zip 风格与人类友好风格。</Description>
     <NeutralLanguage>zh-Hans</NeutralLanguage>

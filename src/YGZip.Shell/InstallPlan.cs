@@ -213,10 +213,10 @@ internal sealed class InstallPlan
             key.Values.Add(RegValue.Str(MarkerName, MarkerValue));
 
             AddVerb(parent, "01extract", "解压到当前目录",
-                WithLog(Cmd(_cli, "shell-extract-here", "\"%1\"")),
+                ExtractCommand("shell-extract-here", "--shell-extract-here", "\"%1\""),
                 $"压缩包 {ext}：解压到压缩包所在目录");
             AddVerb(parent, "02extractfolder", "解压到同名文件夹",
-                WithLog(Cmd(_cli, "shell-extract-to-folder", "\"%1\"")),
+                ExtractCommand("shell-extract-to-folder", "--shell-extract-to-folder", "\"%1\""),
                 $"压缩包 {ext}：解压到与压缩包同名的文件夹");
             AddVerb(parent, "03addto", "添加到压缩包…",
                 WithLog(AddToCommand("\"%1\"")),
@@ -250,6 +250,22 @@ internal sealed class InstallPlan
     /// <summary>「添加到压缩包…」：优先用 GUI；没有 GUI 时退回 cli 的 gui-add 子命令。</summary>
     private string AddToCommand(string placeholder) =>
         _gui != null ? Cmd(_gui, "-a", placeholder) : Cmd(_cli, "gui-add", placeholder);
+
+    /// <summary>安装的默认界面是不是专业版（ygz-pro.exe / YGZip.Pro.exe）。</summary>
+    private bool GuiIsPro =>
+        _gui != null &&
+        Path.GetFileNameWithoutExtension(_gui).IndexOf("pro", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    /// <summary>
+    /// 右键「解压到当前目录 / 同名文件夹」的命令行。
+    ///
+    /// 用界面版（Pro）来接：不闪控制台黑框；目标位置有同名文件时由 Pro 弹
+    /// ConflictDialog 让用户选覆盖 / 保留两者 / 跳过 / 取消。
+    /// 界面不是 Pro（Std / Lite / 没装）时退回命令行：
+    /// 1.3.1 起命令行会自己藏起控制台窗口，并在撞名时弹 Win32 询问框。
+    /// </summary>
+    private string ExtractCommand(string cliVerb, string proFlag, string placeholder) =>
+        GuiIsPro ? Cmd(_gui!, proFlag, placeholder) : WithLog(Cmd(_cli, cliVerb, placeholder));
 
     /// <summary>把所有 command 键的命令行取出来（含 %1 / %V 原样）。</summary>
     public IEnumerable<(string KeyPath, string Command)> Commands()

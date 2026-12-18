@@ -20,7 +20,7 @@
     <LangVersion>latest</LangVersion>
     <InvariantGlobalization>true</InvariantGlobalization>
     <PublishReadyToRun>true</PublishReadyToRun>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <!-- 本项目是 Windows 专用的注册表工具；CA1416（仅 Windows 可用）无需提示 -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
   </PropertyGroup>

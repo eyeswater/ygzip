@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -10,8 +12,70 @@ namespace YGZip.Cli;
 
 internal static class Program
 {
+    // ── 控制台窗口开关（只有 shell-* / gui-add 这类资源管理器后台调用才用）──────────
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetConsoleWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+    /// <summary>把本进程的控制台窗口藏起来（SW_HIDE），右键菜单调用时不再闪黑框。</summary>
+    private static void HideConsoleIfBackground(string[] args)
+    {
+        if (args.Length == 0) return;
+        var cmd = args[0];
+        if (!cmd.StartsWith("shell-", StringComparison.OrdinalIgnoreCase) &&
+            !cmd.Equals("gui-add", StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            var h = GetConsoleWindow();
+            if (h != IntPtr.Zero) ShowWindow(h, 0);
+        }
+        catch { /* 没有控制台（被重定向等）就算了 */ }
+    }
+
+    // ── 撞名询问框（Win32 MessageBox，不依赖界面版）─────────────────────────────
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    /// <summary>
+    /// 命令行在解压前发现同名的文件/文件夹时问一句。
+    /// 是 = 覆盖旧文件；否 = 保留两者（新文件改名）；取消 = 不折腾了（不执行解压）。
+    /// 返回 null 表示用户取消。
+    /// </summary>
+    private static async Task<OverwriteMode?> AskShellConflictAsync(IArchiveEngine engine, string archive, string dest, CancellationToken ct)
+    {
+        IReadOnlyList<string> conflicts;
+        try { conflicts = await ArchiveService.FindExtractConflictsAsync(engine, archive, dest, null, ct); }
+        catch { return OverwriteMode.Skip; }
+        if (conflicts.Count == 0) return OverwriteMode.Skip;
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"检测到 {conflicts.Count} 个同名文件 / 文件夹：");
+        foreach (var c in conflicts.Take(8)) sb.AppendLine("    " + c);
+        if (conflicts.Count > 8) sb.AppendLine($"    ……还有 {conflicts.Count - 8} 个");
+        sb.AppendLine();
+        sb.AppendLine("要解压到：");
+        sb.AppendLine(dest);
+        sb.AppendLine();
+        sb.AppendLine("点「是」：覆盖旧文件（旧文件被替换）");
+        sb.AppendLine("点「否」：保留两者（新解出来的同名文件自动改名）");
+        sb.AppendLine("点「取消」：不折腾了，什么都不解");
+
+        const uint MB_YESNOCANCEL = 0x3, MB_ICONQUESTION = 0x20, MB_TOPMOST = 0x40000, MB_SETFOREGROUND = 0x10000;
+        int r = MessageBoxW(IntPtr.Zero, sb.ToString(), "YGZip · 检测到同名文件",
+            MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST | MB_SETFOREGROUND);
+        return r switch
+        {
+            6 => OverwriteMode.Overwrite, // IDYES
+            7 => OverwriteMode.Rename,    // IDNO
+            _ => null                     // IDCANCEL / 关窗口
+        };
+    }
+
     private static async Task<int> Main(string[] args)
     {
+        HideConsoleIfBackground(args);
         try { Console.OutputEncoding = Encoding.UTF8; }
         catch { /* 老控制台不支持时保持原编码 */ }
 
@@ -116,7 +180,9 @@ internal static class Program
         try
         {
             var opt = ArchiveService.DefaultsForExtract(path, Path.GetDirectoryName(path));
-            opt.Overwrite = OverwriteMode.Skip;
+            var mode = await AskShellConflictAsync(engine, path, opt.DestinationDirectory, ct);
+            if (mode == null) { ui.Result("已取消"); return 0; }
+            opt.Overwrite = mode.Value;
             await engine.ExtractAsync(path, opt, null, ct);
             ui.Result(opt.DestinationDirectory);
             return 0;
@@ -130,7 +196,9 @@ internal static class Program
         try
         {
             var opt = ArchiveService.DefaultsForExtract(path);
-            opt.Overwrite = OverwriteMode.Skip;
+            var mode = await AskShellConflictAsync(engine, path, opt.DestinationDirectory, ct);
+            if (mode == null) { ui.Result("已取消"); return 0; }
+            opt.Overwrite = mode.Value;
             await engine.ExtractAsync(path, opt, null, ct);
             ui.Result(opt.DestinationDirectory);
             return 0;

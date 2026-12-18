@@ -31,7 +31,7 @@
     <AssemblyName>YGZip.Std</AssemblyName>
     <RootNamespace>YGZip.Std</RootNamespace>
     <PublishReadyToRun>true</PublishReadyToRun>
-    <Version>1.3.0</Version>
+    <Version>1.3.1</Version>
     <Company>YG</Company>
     <Product>YGZip Std</Product>
     <AssemblyTitle>YGZip 标准版</AssemblyTitle>
